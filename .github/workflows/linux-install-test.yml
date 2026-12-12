@@ -41,7 +41,7 @@ jobs:
       - name: Check
         shell: bash
         run: |
-                    test -x "$HOME/.local/opt/ink/ink"
+          test -x "$HOME/.local/opt/ink/ink"
           test -f "$HOME/.local/share/applications/app.ink.desktop"
           command -v java && java -version
           ldd "$HOME/.local/opt/ink/ink" > /tmp/ldd.txt 2>&1 || true
