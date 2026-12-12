@@ -1,7 +1,7 @@
 # Publishes Ink for Windows whenever the version in pubspec.yaml changes.
 #
 # Bump `version:` in pubspec.yaml (say 1.0.0+1 -> 1.0.1+2), push, and this builds
-# the app, ink-bridge and the installer, then publishes them as release v1.0.1.
+# the app for Windows (installer) and Linux (tar.gz), then publishes release v1.0.1.
 # Every installed copy of Ink checks the latest release every few hours,
 # downloads the installer, checks its SHA-256 and installs it when Ink closes.
 #
@@ -89,12 +89,88 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
           Set-Content -NoNewline -Encoding ascii "$exe.sha256" "$hash  InkSetup-$env:VERSION.exe"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            installer/out/InkSetup-*.exe
+            installer/out/InkSetup-*.exe.sha256
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev mpv
+
+      - name: Install Flutter
+        run: |
+          git clone --depth 1 --branch 3.47.8 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" config --no-analytics --enable-linux-desktop
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+
+      - name: Build ink-bridge
+        working-directory: bridge
+        run: chmod +x gradlew && ./gradlew shadowJar --no-daemon
+
+      - name: Build Ink
+        run: >
+          flutter build linux --release
+          --build-name=${{ env.VERSION }} --build-number=${{ github.run_number }}
+          --dart-define=INK_VERSION=${{ env.VERSION }}
+
+      # The engine folder holds the Windows programs; Linux uses mpv and java from the system.
+      - name: Pack
+        run: |
+          bundle=build/linux/x64/release/bundle
+          rm -f "$bundle"/engine/*.exe
+          name="Ink-$VERSION-linux-x64"
+          mkdir -p "out/$name"
+          cp -a "$bundle" "out/$name/ink"
+          cp packaging/linux/install.sh "out/$name/"
+          cp packaging/arch/ink.desktop "out/$name/app.ink.desktop"
+          cp assets/icon/ink.png "out/$name/app.ink.png"
+          chmod +x "out/$name/install.sh" "out/$name/ink/ink"
+          tar -C out -czf "out/$name.tar.gz" "$name"
+          (cd out && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            out/*.tar.gz
+            out/*.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: [version, windows, linux]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: Publish the release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$env:VERSION" `
-            "installer\out\InkSetup-$env:VERSION.exe" `
-            "installer\out\InkSetup-$env:VERSION.exe.sha256" `
-            --title "Ink $env:VERSION" --generate-notes --target $env:GITHUB_SHA
+          ls -l dist
+          gh release create "v$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "Ink $VERSION" --generate-notes --target "$GITHUB_SHA"

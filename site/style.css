@@ -1,0 +1,141 @@
+@font-face { font-family: "Geist"; src: url("fonts/Geist.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Newsreader"; src: url("fonts/Newsreader.ttf") format("truetype"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Newsreader"; src: url("fonts/Newsreader-Italic.ttf") format("truetype"); font-style: italic; font-weight: 200 800; font-display: swap; }
+
+:root {
+  --paper: #f1ebdd;
+  --panel: #e6ddc9;
+  --field: #f8f4ea;
+  --rule: #d3c6a8;
+  --rule-strong: #b3a383;
+  --ink: #1c1814;
+  --ink-hover: #352e26;
+  --muted: #5b5246;
+  --faint: #8e836e;
+  --seal: #b83a24;
+  --serif: "Newsreader", Georgia, serif;
+  --sans: "Geist", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --measure: 1080px;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration-color: var(--rule-strong); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ink); }
+code { font: .88em var(--mono); background: var(--field); border: 1px solid var(--rule); border-radius: 4px; padding: .05em .35em; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 500; line-height: 1.15; margin: 0; letter-spacing: -.01em; }
+h2 { font-size: clamp(28px, 3.4vw, 38px); }
+h3 { font-size: 21px; }
+section { max-width: var(--measure); margin: 0 auto; padding: 88px 28px; }
+section + section { border-top: 1px solid var(--rule); }
+
+/* Top bar */
+.top {
+  max-width: var(--measure); margin: 0 auto; padding: 22px 28px;
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+}
+.mark { font: 600 22px var(--sans); text-decoration: none; letter-spacing: -.02em; }
+.mark .dot { color: var(--seal); }
+.mark.small { font-size: 16px; margin-right: 6px; }
+nav { display: flex; gap: 26px; font-size: 14.5px; }
+nav a { text-decoration: none; color: var(--muted); }
+nav a:hover { color: var(--ink); }
+
+/* Hero */
+.hero { display: grid; grid-template-columns: 1.25fr 1fr; gap: 48px; align-items: center; padding-top: 56px; border-top: none; }
+.kicker { font-size: 13.5px; color: var(--faint); margin: 0 0 18px; letter-spacing: .02em; }
+h1 { font-size: clamp(38px, 5.4vw, 62px); line-height: 1.04; }
+.lede { font-size: 18.5px; color: var(--muted); max-width: 34em; margin: 24px 0 32px; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.fine { font-size: 13px; color: var(--faint); margin-top: 18px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 44px; padding: 0 20px; border-radius: 7px;
+  border: 1px solid var(--rule-strong); background: transparent;
+  font: 500 15px var(--sans); text-decoration: none; color: var(--ink);
+  transition: background .15s, border-color .15s;
+}
+.btn:hover { background: var(--panel); border-color: var(--ink); }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.btn.primary:hover { background: var(--ink-hover); }
+
+.hero-art { position: relative; aspect-ratio: 1; max-width: 420px; justify-self: end; width: 100%; }
+.enso { width: 100%; height: 100%; overflow: visible; }
+.enso .body { fill: var(--ink); }
+.enso .dry { fill: none; stroke: var(--panel); stroke-width: 1.6; stroke-linecap: round; opacity: .55; }
+.enso .reveal {
+  fill: none; stroke: #fff; stroke-width: 70; stroke-linecap: round;
+  stroke-dasharray: 900; stroke-dashoffset: 0;
+  animation: paint 1.5s cubic-bezier(.55, .05, .3, 1) both .2s;
+}
+.seal {
+  position: absolute; right: 8%; bottom: 8%;
+  width: 46px; height: 46px; display: grid; place-items: center;
+  background: var(--seal); color: var(--paper); border-radius: 4px;
+  font: 600 26px "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", serif;
+  animation: stamp .5s ease-out both 1.7s;
+}
+@keyframes paint { from { stroke-dashoffset: 900; } }
+@keyframes stamp { from { opacity: 0; } }
+
+/* Features */
+.features h2 { max-width: 16em; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin-top: 44px; border-top: 1px solid var(--rule); }
+.grid article { padding: 28px 28px 30px 0; border-bottom: 1px solid var(--rule); }
+.grid article:not(:nth-child(3n+1)) { padding-left: 28px; border-left: 1px solid var(--rule); }
+.grid p { color: var(--muted); margin: 10px 0 0; font-size: 15.5px; }
+
+/* Installer */
+.installer { display: grid; grid-template-columns: 1fr 1.3fr; gap: 56px; align-items: center; }
+.installer p { color: var(--muted); }
+.installer figure { margin: 0; }
+.installer img { width: 100%; height: auto; display: block; border-radius: 10px; box-shadow: 0 2px 4px rgba(28, 24, 20, .08), 0 18px 40px rgba(28, 24, 20, .14); }
+
+/* Download */
+.download .sub { color: var(--muted); margin: 10px 0 36px; }
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.card { background: var(--field); border: 1px solid var(--rule); border-radius: 10px; padding: 28px; display: flex; flex-direction: column; }
+.card.mine { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.card .req { color: var(--faint); font-size: 14px; margin: 6px 0 22px; }
+.card .btn { align-self: flex-start; }
+.card .file { font: 12.5px var(--mono); color: var(--faint); margin: 12px 0 0; }
+.card .note { font-size: 14px; color: var(--muted); margin: 16px 0 0; }
+.card pre { margin: 18px 0 0; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
+.card pre code { background: none; border: none; padding: 0; font-size: 13px; line-height: 1.7; }
+.sums { font-size: 13.5px; color: var(--faint); margin-top: 22px; }
+
+/* FAQ */
+.faq h2 { margin-bottom: 28px; }
+details { border-top: 1px solid var(--rule); padding: 18px 0; max-width: 46em; }
+details:last-child { border-bottom: 1px solid var(--rule); }
+summary { cursor: pointer; font: 500 19px var(--serif); list-style: none; display: flex; justify-content: space-between; gap: 20px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; font-family: var(--sans); color: var(--faint); font-weight: 400; }
+details[open] summary::after { content: "–"; }
+details p { color: var(--muted); margin: 12px 0 0; }
+
+footer { max-width: var(--measure); margin: 0 auto; padding: 32px 28px 56px; border-top: 1px solid var(--rule); font-size: 14px; color: var(--muted); }
+footer p { margin: 0 0 8px; }
+footer .third { font-size: 12.5px; color: var(--faint); }
+
+@media (max-width: 860px) {
+  .hero, .installer, .cards { grid-template-columns: 1fr; }
+  .hero-art { max-width: 180px; justify-self: start; order: -1; }
+  .grid { grid-template-columns: 1fr; }
+  .grid article, .grid article:not(:nth-child(3n+1)) { padding: 24px 0; border-left: none; }
+  nav a:not(.gh) { display: none; }
+  section { padding: 64px 22px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .enso .reveal, .seal { animation: none; }
+}
