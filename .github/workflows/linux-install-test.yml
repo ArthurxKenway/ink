@@ -44,6 +44,7 @@ jobs:
           test -x "$HOME/.local/opt/ink/ink"
           test -f "$HOME/.local/share/applications/app.ink.desktop"
           command -v java && java -version
+          command -v aria2c
           ldd "$HOME/.local/opt/ink/ink" > /tmp/ldd.txt 2>&1 || true
           grep -E 'libmpv|libgtk-3' /tmp/ldd.txt
           if grep 'not found' /tmp/ldd.txt; then echo "Missing libraries above."; exit 1; fi

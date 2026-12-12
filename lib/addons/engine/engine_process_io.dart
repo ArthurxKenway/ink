@@ -74,13 +74,22 @@ Future<EngineProcess> spawnEngine(String exe, int port) async {
 
 // ------------------------------------------------------------- shared helpers
 
-/// A bundled program in `engine/` beside the app, by exact name (with `.exe` on Windows).
+/// A bundled program in `engine/` beside the app, by exact name (with `.exe` on Windows);
+/// on Linux and macOS, else one on the PATH.
 Future<String?> findBundled(String name) async {
   final exeDir = p.dirname(Platform.resolvedExecutable);
   final file = Platform.isWindows ? '$name.exe' : name;
   for (final d in [p.join(exeDir, 'engine'), if (Platform.isMacOS) p.join(exeDir, '..', 'Resources', 'engine')]) {
     final f = File(p.join(d, file));
     if (await f.exists()) return f.path;
+  }
+  // Linux and macOS: the one the system package manager installed.
+  if (!Platform.isWindows) {
+    for (final d in (Platform.environment['PATH'] ?? '/usr/bin:/usr/local/bin').split(':')) {
+      if (d.isEmpty) continue;
+      final f = File(p.join(d, name));
+      if (await f.exists()) return f.path;
+    }
   }
   return null;
 }

@@ -7,7 +7,7 @@
 #
 # The app goes to ~/.local/opt/ink, a launcher to ~/.local/bin/ink and a menu
 # entry to ~/.local/share/applications. Ink plays video with mpv and runs anime
-# extensions with Java 17+; if they're missing, this installs them with your
+# extensions with Java 17+ and downloads with aria2; if they're missing, this installs them with your
 # package manager (apt, dnf, pacman or zypper).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -84,6 +84,7 @@ need=""
 has_gtk || need="$need gtk"
 has_libmpv || need="$need mpv"
 has_java || need="$need java"
+command -v aria2c >/dev/null 2>&1 || need="$need aria2"
 
 if [ -n "$need" ]; then
   pm=""
@@ -91,6 +92,7 @@ if [ -n "$need" ]; then
   pkgs=""
   case "$pm" in
     apt-get)
+      case "$need" in *aria2*) pkgs="$pkgs aria2" ;; esac
       case "$need" in *gtk*)
         if apt-cache show libgtk-3-0t64 >/dev/null 2>&1; then pkgs="$pkgs libgtk-3-0t64"; else pkgs="$pkgs libgtk-3-0"; fi ;;
       esac
@@ -103,6 +105,7 @@ if [ -n "$need" ]; then
         done ;;
       esac ;;
     dnf)
+      case "$need" in *aria2*) pkgs="$pkgs aria2" ;; esac
       case "$need" in *gtk*) pkgs="$pkgs gtk3" ;; esac
       case "$need" in *mpv*) pkgs="$pkgs mpv-libs" ;; esac
       case "$need" in *java*)
@@ -112,6 +115,7 @@ if [ -n "$need" ]; then
         done ;;
       esac ;;
     zypper)
+      case "$need" in *aria2*) pkgs="$pkgs aria2" ;; esac
       case "$need" in *gtk*) pkgs="$pkgs libgtk-3-0" ;; esac
       case "$need" in *mpv*) pkgs="$pkgs libmpv2" ;; esac
       case "$need" in *java*)
@@ -120,6 +124,7 @@ if [ -n "$need" ]; then
         done ;;
       esac ;;
     pacman)
+      case "$need" in *aria2*) pkgs="$pkgs aria2" ;; esac
       case "$need" in *gtk*) pkgs="$pkgs gtk3" ;; esac
       case "$need" in *mpv*) pkgs="$pkgs mpv" ;; esac
       case "$need" in *java*) pkgs="$pkgs jre-openjdk-headless" ;; esac ;;
@@ -128,7 +133,8 @@ if [ -n "$need" ]; then
   what=""
   case "$need" in *gtk*) what="GTK 3 (for its window)" ;; esac
   case "$need" in *mpv*) what="${what:+$what, }mpv (to play video)" ;; esac
-  case "$need" in *java*) what="${what:+$what and }Java (for anime extensions)" ;; esac
+  case "$need" in *java*) what="${what:+$what, }Java (for anime extensions)" ;; esac
+  case "$need" in *aria2*) what="${what:+$what, }aria2 (for downloads)" ;; esac
 
   if [ -z "$pm" ]; then
     say "Ink also needs $what. Install them with your package manager: libmpv, and Java 17 or newer."

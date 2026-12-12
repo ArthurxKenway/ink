@@ -133,11 +133,22 @@ jobs:
           --build-name=${{ env.VERSION }} --build-number=${{ github.run_number }}
           --dart-define=INK_VERSION=${{ env.VERSION }}
 
-      # The engine folder holds the Windows programs; Linux uses mpv and java from the system.
+      # The engine folder holds the Windows programs. Linux gets TorrServer's own Linux
+      # build of the same version, checked against the digest GitHub keeps for it;
+      # aria2, mpv and java come from the system (install.sh sets them up).
       - name: Pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TORRSERVER_TAG: MatriX.152
         run: |
           bundle=build/linux/x64/release/bundle
           rm -f "$bundle"/engine/*.exe
+          ts="$bundle/engine/TorrServer-linux-amd64"
+          want=$(gh api "repos/YouROK/TorrServer/releases/tags/$TORRSERVER_TAG" --jq '.assets[] | select(.name=="TorrServer-linux-amd64") | .digest' | sed 's/^sha256://')
+          test -n "$want"
+          curl -fsSL "https://github.com/YouROK/TorrServer/releases/download/$TORRSERVER_TAG/TorrServer-linux-amd64" -o "$ts"
+          echo "$want  $ts" | sha256sum -c -
+          chmod +x "$ts"
           name="Ink-$VERSION-linux-x64"
           mkdir -p "out/$name"
           cp -a "$bundle" "out/$name/ink"
