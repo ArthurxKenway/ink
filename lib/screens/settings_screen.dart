@@ -1,0 +1,832 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../addons/addon_manager.dart';
+import '../browser/ad_block_settings.dart';
+import '../browser/web_browser_screen.dart' show webBrowserSupported;
+import '../downloads/download_settings.dart';
+import '../feeds/feed_settings.dart';
+
+import '../core/app_updater.dart';
+import '../core/backup.dart';
+import '../core/extensions.dart';
+import '../core/mal.dart';
+import '../core/models.dart';
+import '../core/services.dart';
+import '../core/store.dart';
+import '../platform/platform.dart';
+import 'onboarding_screen.dart' show cleanName;
+import '../theme/ink_theme.dart';
+import '../ui/primitives.dart';
+import '../ui/shell.dart' show restartToUpdate;
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([App.settings, App.extensions]),
+      builder: (context, _) => ListView(
+        padding: EdgeInsets.only(bottom: Gap.page * 2),
+        // Not const: the sections read App.settings directly, so they must rebuild
+        // when it notifies. A const list would be reused as-is and never redraw.
+        // ignore: prefer_const_literals_to_create_immutables
+        children: [
+          const PageHeader(title: 'Settings'),
+          SizedBox(height: Gap.lg),
+          const _Section(title: 'You', child: _You()),
+          if (!kIsWeb)
+            const _Section(
+              title: 'Your data',
+              description: 'Your list (statuses, scores, dates, progress) and repositories live on this device. Backups let you move them or start over safely; MyAnimeList files go both ways.',
+              child: _Data(),
+            ),
+          _Section(title: 'Appearance', child: _Appearance()),
+          _Section(
+            title: 'Novel extensions',
+            description: 'LNReader plugins. Ink runs them unmodified in an embedded JavaScript engine, so any LNReader repository works.',
+            child: _Repos(kind: MediaKind.novel),
+          ),
+          _Section(
+            title: 'Anime extensions',
+            description: 'Aniyomi extensions are Android packages. Ink runs them in ink-bridge, a small Java process it starts and stops for you.',
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_Bridge(), SizedBox(height: Gap.xl), _Repos(kind: MediaKind.anime)]),
+          ),
+          const _Section(
+            title: 'Stremio addons',
+            description: 'Addons that follow the open Stremio addon protocol power Movies & TV: catalogs, details and streams. Paste an addon’s manifest.json address to add it. Ink plays direct links; torrent results are listed but not played.',
+            child: AddonManager(),
+          ),
+          if (!kIsWeb)
+            const _Section(
+              title: 'Downloads',
+              description: 'Download files from web addresses, magnet links or .torrent files with the built-in download engine (aria2). Open the list from the download button at the top.',
+              child: DownloadSettings(),
+            ),
+          if (webBrowserSupported)
+            const _Section(
+              title: 'Web',
+              description: 'The Web tab’s ad blocking. Requests to ad and tracker sites are refused before they load.',
+              child: AdBlockSettings(),
+            ),
+          const _Section(
+            title: 'News sources',
+            description: 'The sites News shows stories from. Paste a site’s address or its RSS feed; you can also add, rename and remove sources from the News tab.',
+            child: FeedManager(),
+          ),
+          _Section(title: 'Content', child: _Content()),
+          _Section(
+            title: 'Network',
+            description: 'Private DNS looks up site addresses over HTTPS instead of through your internet provider, which gets around DNS-based site blocking. If a site is blocked by name, also turn on Split connection start.',
+            child: _Network(),
+          ),
+          _Section(title: 'Updates', child: const _Updates()),
+          _Section(title: 'About', child: _About()),
+        ],
+      ),
+    );
+  }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.child, this.description});
+  final String title;
+  final String? description;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    final narrow = MediaQuery.sizeOf(context).width < 900;
+    final head = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: InkType.heading(p.ink, size: 22).copyWith(fontWeight: FontWeight.w700)),
+      if (description != null) ...[
+        const SizedBox(height: Gap.sm),
+        Padding(padding: const EdgeInsets.only(right: Gap.xl), child: Text(description!, style: InkType.caption(p.inkMuted).copyWith(height: 1.5))),
+      ],
+    ]);
+    if (narrow) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(Gap.page, Gap.xl, Gap.page, Gap.lg),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [SizedBox(width: 320, child: head), const SizedBox(height: Gap.md), child]),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(Gap.page, Gap.xl, Gap.page, Gap.lg),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 260,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: InkType.heading(p.ink, size: 22).copyWith(fontWeight: FontWeight.w700)),
+              if (description != null) ...[
+                const SizedBox(height: Gap.sm),
+                Padding(padding: const EdgeInsets.only(right: Gap.xl), child: Text(description!, style: InkType.caption(p.inkMuted).copyWith(height: 1.5))),
+              ],
+            ]),
+          ),
+          Expanded(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: child)),
+        ],
+      ),
+    );
+  }
+}
+
+class _Field extends StatelessWidget {
+  const _Field({required this.label, required this.child, this.help});
+  final String label;
+  final String? help;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.hairline))),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: InkType.label(p.ink)),
+            if (help != null) ...[const SizedBox(height: 2), Text(help!, style: InkType.caption(p.inkFaint))],
+          ]),
+        ),
+        const SizedBox(width: Gap.lg),
+        child,
+      ]),
+    );
+  }
+}
+
+class _You extends StatefulWidget {
+  const _You();
+  @override
+  State<_You> createState() => _YouState();
+}
+
+class _YouState extends State<_You> {
+  late final name = TextEditingController(text: App.settings.userName ?? '');
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final v = cleanName(name.text);
+    if (v != App.settings.userName) App.settings.update((s) => s.userName = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [
+      _Field(
+        label: 'Your name',
+        help: 'Ink greets you with it on Home.',
+        child: SizedBox(
+          width: 240,
+          child: Focus(
+            onFocusChange: (f) {
+              if (!f) _save();
+            },
+            child: InkTextField(controller: name, hint: 'Your name', onSubmitted: (_) => _save()),
+          ),
+        ),
+      ),
+      _Field(
+        label: 'Welcome screens',
+        help: 'See the screens Ink shows the first time it opens. Nothing you have changes.',
+        child: InkButton(label: 'Show again', style: InkButtonStyle.ghost, onPressed: () {
+          _save();
+          App.settings.update((s) => s.onboarded = false);
+        }),
+      ),
+    ]);
+  }
+}
+
+class _Appearance extends StatelessWidget {
+  const _Appearance();
+  @override
+  Widget build(BuildContext context) {
+    final s = App.settings;
+    return Column(children: [
+      _Field(
+        label: 'Animations',
+        help: 'Pages slide and fade as you move between them.',
+        child: InkSwitch(value: s.motion, onChanged: (v) => s.update((s) => s.motion = v)),
+      ),
+    ]);
+  }
+}
+
+class _Network extends StatelessWidget {
+  const _Network();
+  @override
+  Widget build(BuildContext context) {
+    final s = App.settings;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _Field(
+        label: 'Private DNS',
+        help: 'Cloudflare 1.1.1.1 or Google 8.8.8.8, over HTTPS. Does not help if a site is blocked by IP; video playback still uses system DNS.',
+        child: Segmented<String>(
+          items: const {'system': 'Off', 'cloudflare': 'Cloudflare', 'google': 'Google'},
+          value: s.dns,
+          onChanged: (v) {
+            s.update((s) => s.dns = v);
+            setDnsOverHttps(v);
+            // The bridge reads the setting when it starts.
+            final x = App.extensions;
+            if (x.bridgeState == BridgeState.running) x.startBridge(quiet: true);
+          },
+        ),
+      ),
+      _Field(
+        label: 'Split connection start',
+        help: 'For sites your provider blocks by name even with Private DNS on. Sends the first bytes of each connection in small pieces so the filter can’t read the site name. Used by anime extensions, the Web tab and downloads.',
+        child: InkSwitch(
+          value: s.splitTls,
+          onChanged: (v) {
+            s.update((s) => s.splitTls = v);
+            final x = App.extensions;
+            if (x.bridgeState == BridgeState.running) x.startBridge(quiet: true);
+          },
+        ),
+      ),
+    ]);
+  }
+}
+
+class _Data extends StatefulWidget {
+  const _Data();
+  @override
+  State<_Data> createState() => _DataState();
+}
+
+class _DataState extends State<_Data> {
+  bool _busy = false;
+
+  String? _malBusy;
+
+  Future<void> _export() async {
+    final name = 'ink-backup-${Backups.stamp(DateTime.now())}.json';
+    try {
+      final path = await saveTextFile(name, App.backups.encode());
+      if (path != null && mounted) toast(context, 'Backup saved', action: 'Show', onAction: () => revealFile(path));
+    } catch (e) {
+      if (mounted) toast(context, 'Couldn’t save the backup: $e');
+    }
+  }
+
+  void _restored(int n, int repos) {
+    if (!mounted) return;
+    toast(context, 'Restored $n title${n == 1 ? '' : 's'}${repos > 0 ? ' and $repos repositor${repos == 1 ? 'y' : 'ies'}' : ''}.');
+  }
+
+  Future<void> _import() async {
+    setState(() => _busy = true);
+    try {
+      final text = await openTextFile();
+      if (text == null) return;
+      final (n, r) = App.backups.restore(Map<String, dynamic>.from(jsonDecode(text) as Map));
+      _restored(n, r);
+    } on FormatException catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (e) {
+      if (mounted) toast(context, 'That file couldn’t be read: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restoreAuto() async {
+    final names = await App.backups.list();
+    if (!mounted) return;
+    if (names.isEmpty) {
+      toast(context, 'No automatic backups yet.');
+      return;
+    }
+    final pick = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Restore an automatic backup'),
+        children: [
+          for (final n in names)
+            SimpleDialogOption(onPressed: () => Navigator.pop(context, n), child: Text(n.split('/').last.replaceFirst('ink-', '').replaceFirst('_', '  '))),
+        ],
+      ),
+    );
+    if (pick == null) return;
+    final j = await App.backups.read(pick);
+    if (j == null) {
+      if (mounted) toast(context, 'That backup couldn’t be read.');
+      return;
+    }
+    final (n, r) = App.backups.restore(j);
+    _restored(n, r);
+  }
+
+  bool _defaultsBusy = false;
+
+  Future<void> _restoreDefaults() async {
+    setState(() => _defaultsBusy = true);
+    try {
+      final r = await App.firstRun.restoreSources();
+      if (!mounted) return;
+      if (r == null) {
+        toast(context, 'This copy of Ink has no default sources.');
+      } else {
+        toast(context, r.repositories > 0
+            ? 'Default sources restored: ${r.repositories} repositor${r.repositories == 1 ? 'y' : 'ies'} added. Checking them now.'
+            : 'Default sources restored. Checking them now.');
+      }
+    } finally {
+      if (mounted) setState(() => _defaultsBusy = false);
+    }
+  }
+
+  Future<void> _malImport() async {
+    setState(() => _malBusy = 'import');
+    try {
+      final xml = await openTextFile(extensions: const ['xml', 'gz'], label: 'MyAnimeList export');
+      if (xml == null) return;
+      final r = Mal.import(App.library, xml);
+      if (mounted) {
+        toast(context,
+            'Added ${r.added}, updated ${r.updated}${r.skippedManga > 0 ? '. ${r.skippedManga} manga skipped: Ink has no manga reader yet' : ''}.');
+      }
+    } on FormatException catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (e) {
+      if (mounted) toast(context, 'That file couldn’t be read: $e');
+    } finally {
+      if (mounted) setState(() => _malBusy = null);
+    }
+  }
+
+  Future<void> _malExport() async {
+    final items = App.library.all();
+    if (items.isEmpty) {
+      toast(context, 'Your list is empty.');
+      return;
+    }
+    setState(() => _malBusy = 'ids');
+    try {
+      await Mal.findIds(App.library, App.http, items, onProgress: (d, t) {
+        if (mounted) setState(() => _malBusy = 'Finding MyAnimeList ids… $d / $t');
+      });
+      if (!mounted) return;
+      setState(() => _malBusy = 'export');
+      final stamp = Backups.stamp(DateTime.now());
+      String? last;
+      for (final kind in MediaKind.values) {
+        if (!items.any((i) => i.entry.kind == kind)) continue;
+        final path = await saveTextFile('ink-${kind == MediaKind.anime ? 'animelist' : 'novellist'}-$stamp.xml',
+            Mal.export(items, kind), extensions: const ['xml'], label: 'MyAnimeList list');
+        last = path ?? last;
+      }
+      final missing = items.where((i) => i.tracking.malId == null).length;
+      if (last != null && mounted) {
+        toast(context, missing == 0 ? 'List exported' : 'List exported. $missing title${missing == 1 ? '' : 's'} had no MyAnimeList match and will be skipped by MAL.',
+            action: 'Show', onAction: () => revealFile(last!));
+      }
+    } catch (e) {
+      if (mounted) toast(context, 'Couldn’t export: $e');
+    } finally {
+      if (mounted) setState(() => _malBusy = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lib = App.library;
+    final hasHistory = lib.history().isNotEmpty;
+    final st = App.settings;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _Field(
+        label: 'Automatic backups',
+        help: 'Once a day Ink saves a copy of your list, progress, scores and repositories. The last ${st.backupKeep} are kept.',
+        child: InkSwitch(value: st.autoBackup, onChanged: (v) => st.update((s) => s.autoBackup = v)),
+      ),
+      _Field(
+        label: 'Automatic backup files',
+        help: App.backups.folder ?? 'Kept with the app’s data.',
+        child: Wrap(spacing: 8, runSpacing: 8, children: [
+          InkButton(label: 'Back up now', style: InkButtonStyle.ghost, onPressed: () async {
+            await App.backups.saveAuto();
+            if (context.mounted) toast(context, 'Backup saved');
+          }),
+          InkButton(label: 'Restore…', style: InkButtonStyle.ghost, onPressed: _restoreAuto),
+          if (App.backups.folder != null)
+            InkButton(label: 'Show folder', style: InkButtonStyle.ghost, onPressed: () async {
+              final l = await App.backups.list();
+              final f = App.backups.folder!;
+              revealFile(l.isEmpty ? f : '$f${f.contains('\\') ? '\\' : '/'}${l.first.split('/').last}.json');
+            }),
+        ]),
+      ),
+      if (isDesktop) _Field(
+        label: 'Back up',
+        help: 'Saves your list, progress, scores and repository list as a .json file you can keep anywhere.',
+        child: InkButton(label: 'Save backup…', icon: Icons.download_rounded, onPressed: _export),
+      ),
+      _Field(
+        label: 'Restore',
+        help: 'Adds titles from a backup. Titles already here are replaced by the backup’s copy.',
+        child: InkButton(label: 'Open backup…', icon: Icons.upload_rounded, busy: _busy, onPressed: _import),
+      ),
+      _Field(
+        label: 'Restore default sources',
+        help: 'Adds back the repositories, addons, news sources and site rules Ink comes with. Your library, progress and settings stay as they are.',
+        child: InkButton(label: 'Restore defaults', icon: Icons.restore_rounded, style: InkButtonStyle.ghost, busy: _defaultsBusy, onPressed: _defaultsBusy ? null : _restoreDefaults),
+      ),
+      _Field(
+        label: 'Import from MyAnimeList',
+        help: 'Open the file from myanimelist.net → Profile → Export (.xml or .xml.gz). Statuses, scores, episode counts and dates come in; titles not in Ink yet are added to your list.',
+        child: InkButton(label: _malBusy == 'import' ? 'Importing…' : 'Open MAL export…', icon: Icons.upload_rounded, busy: _malBusy == 'import', onPressed: _malBusy != null ? null : _malImport),
+      ),
+      if (isDesktop) _Field(
+        label: 'Export for MyAnimeList',
+        help: 'Saves your list in MAL’s format, to import at myanimelist.net/import.php. Ink looks up MAL ids by title first (using the public Jikan API).',
+        child: InkButton(
+          label: _malBusy != null && _malBusy!.startsWith('Finding') ? _malBusy! : 'Export MAL file…',
+          icon: Icons.download_rounded,
+          busy: _malBusy == 'ids' || _malBusy == 'export' || (_malBusy?.startsWith('Finding') ?? false),
+          onPressed: _malBusy != null ? null : _malExport,
+        ),
+      ),
+      _Field(
+        label: 'Clear history',
+        help: 'Empties the History page. Your library and progress stay.',
+        child: InkButton(
+          label: 'Clear',
+          style: InkButtonStyle.ghost,
+          onPressed: !hasHistory
+              ? null
+              : () {
+                  final snap = lib.clearHistory();
+                  toast(context, 'History cleared', action: 'Undo', onAction: () => lib.restore(snap));
+                },
+        ),
+      ),
+      _Field(
+        label: 'Reset all progress',
+        help: 'Marks every chapter and episode unread and forgets where you stopped.',
+        child: InkButton(
+          label: 'Reset',
+          style: InkButtonStyle.danger,
+          onPressed: () async {
+            final ok = await confirm(
+              context,
+              title: 'Reset all progress?',
+              body: 'Every read mark and saved position goes. Titles stay in your library. Undo is available for a few seconds afterwards.',
+              action: 'Reset everything',
+            );
+            if (!ok || !context.mounted) return;
+            final snap = lib.resetAllProgress();
+            toast(context, 'All progress reset', action: 'Undo', onAction: () => lib.restore(snap));
+          },
+        ),
+      ),
+    ]);
+  }
+}
+
+class _Content extends StatelessWidget {
+  const _Content();
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    final s = App.settings;
+    final langs = <String>{
+      ...?App.extensions.available(MediaKind.novel)?.map((l) => l.lang),
+      ...?App.extensions.available(MediaKind.anime)?.map((l) => l.lang),
+      ...s.languages,
+    }.where((l) => l.isNotEmpty).toList()
+      ..sort();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _Field(
+        label: 'Show 18+ extensions',
+        child: InkSwitch(value: s.showNsfw, onChanged: (v) => s.update((s) => s.showNsfw = v)),
+      ),
+      const SizedBox(height: Gap.lg),
+      Text('Extension languages', style: InkType.label(p.ink)),
+      const SizedBox(height: 2),
+      Text('Only these appear in Browse → Extensions. Open that tab once to load the full list.', style: InkType.caption(p.inkFaint)),
+      const SizedBox(height: Gap.md),
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final l in langs)
+          ChoicePill(
+            label: l,
+            selected: s.languages.contains(l),
+            onTap: () => s.update((s) => s.languages.contains(l) ? s.languages.remove(l) : s.languages.add(l)),
+          ),
+      ]),
+    ]);
+  }
+}
+
+class _Repos extends StatefulWidget {
+  const _Repos({required this.kind});
+  final MediaKind kind;
+  @override
+  State<_Repos> createState() => _ReposState();
+}
+
+class _ReposState extends State<_Repos> {
+  final _c = TextEditingController();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  List<String> get repos => widget.kind == MediaKind.novel ? App.settings.lnRepos : App.settings.aniRepos;
+
+  void _add() {
+    final url = _c.text.trim();
+    if (url.isEmpty) return;
+    final ok = Uri.tryParse(url)?.hasScheme == true && url.endsWith('.json');
+    if (!ok) {
+      toast(context, widget.kind == MediaKind.novel ? 'Paste the full URL to a plugins.min.json file.' : 'Paste the full URL to an index.min.json file.');
+      return;
+    }
+    if (repos.contains(url)) return;
+    App.settings.update((s) => repos.add(url));
+    _c.clear();
+    App.extensions.refreshAvailable(widget.kind);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Repositories', style: InkType.label(p.ink)),
+      const SizedBox(height: Gap.sm),
+      if (repos.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: Gap.sm),
+          child: Text(
+            widget.kind == MediaKind.anime ? 'None yet. Ink doesn’t bundle one; add a repository you trust.' : 'None.',
+            style: InkType.caption(p.inkFaint),
+          ),
+        ),
+      for (final r in repos)
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.hairline))),
+          child: Row(children: [
+            Expanded(child: Text(r, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.numeric(p.inkMuted, size: 11.5))),
+            InkIconButton(
+              icon: Icons.close_rounded,
+              tooltip: 'Remove',
+              size: 26,
+              onPressed: () {
+                App.settings.update((s) => repos.remove(r));
+                App.extensions.refreshAvailable(widget.kind);
+              },
+            ),
+          ]),
+        ),
+      const SizedBox(height: Gap.md),
+      Row(children: [
+        Expanded(
+          child: InkTextField(
+            controller: _c,
+            mono: true,
+            hint: widget.kind == MediaKind.novel ? 'https://…/plugins.min.json' : 'https://…/index.min.json',
+            onSubmitted: (_) => _add(),
+          ),
+        ),
+        const SizedBox(width: Gap.sm),
+        InkButton(label: 'Add', onPressed: _add),
+      ]),
+      if (widget.kind == MediaKind.novel && !repos.contains(kDefaultLnRepo)) ...[
+        const SizedBox(height: Gap.sm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: InkButton(
+            label: 'Restore the official LNReader repository',
+            dense: true,
+            style: InkButtonStyle.ghost,
+            onPressed: () => App.settings.update((s) => s.lnRepos.add(kDefaultLnRepo)),
+          ),
+        ),
+      ],
+    ]);
+  }
+}
+
+class _Bridge extends StatefulWidget {
+  const _Bridge();
+  @override
+  State<_Bridge> createState() => _BridgeState();
+}
+
+class _BridgeState extends State<_Bridge> {
+  late final _java = TextEditingController(text: App.settings.javaPath ?? '');
+  late final _jar = TextEditingController(text: App.settings.bridgeJarPath ?? '');
+  String? _detectedJava, _detectedJar;
+  bool _showLog = false;
+
+  @override
+  void initState() {
+    super.initState();
+    App.extensions.bridgePaths().then((r) {
+      if (mounted) {
+        setState(() {
+          _detectedJava = r.java;
+          _detectedJar = r.jar;
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _java.dispose();
+    _jar.dispose();
+    super.dispose();
+  }
+
+  void _savePaths() {
+    App.settings.update((s) {
+      s.javaPath = _java.text.trim().isEmpty ? null : _java.text.trim();
+      s.bridgeJarPath = _jar.text.trim().isEmpty ? null : _jar.text.trim();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    final ext = App.extensions;
+    final st = ext.bridgeState;
+    final (Color dot, String label) = switch (st) {
+      BridgeState.running => (const Color(0xFF3FB27F), 'Running'),
+      BridgeState.starting => (const Color(0xFFE0A93B), 'Starting'),
+      BridgeState.failed => (p.danger, 'Failed'),
+      BridgeState.unsupported => (p.inkFaint, 'Not available in this build'),
+      BridgeState.notConfigured => (p.inkFaint, 'Not set up'),
+      BridgeState.stopped => (p.inkFaint, 'Stopped'),
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        padding: const EdgeInsets.all(Gap.lg),
+        decoration: BoxDecoration(
+          color: p.surface.withValues(alpha: .8),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: p.hairline),
+        ),
+        child: Row(children: [
+          Container(width: 8, height: 8, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+          const SizedBox(width: Gap.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('ink-bridge · $label', style: InkType.title(p.ink)),
+              if (ext.bridgeMessage != null) ...[
+                const SizedBox(height: 2),
+                Text(ext.bridgeMessage!, style: InkType.caption(st == BridgeState.failed ? p.danger : p.inkMuted)),
+              ],
+            ]),
+          ),
+          if (st == BridgeState.running)
+            InkButton(label: 'Stop', dense: true, onPressed: ext.stopBridge)
+          else if (st != BridgeState.unsupported)
+            InkButton(
+              label: 'Start',
+              dense: true,
+              style: InkButtonStyle.primary,
+              busy: st == BridgeState.starting,
+              onPressed: () {
+                _savePaths();
+                ext.startBridge();
+              },
+            ),
+        ]),
+      ),
+      if (st != BridgeState.unsupported) ...[
+        const SizedBox(height: Gap.lg),
+        Text('Java executable', style: InkType.label(p.ink)),
+        const SizedBox(height: 6),
+        InkTextField(controller: _java, mono: true, hint: _detectedJava ?? 'C:\\Program Files\\…\\bin\\java.exe (Java 17+)', onSubmitted: (_) => _savePaths()),
+        const SizedBox(height: Gap.md),
+        Text('ink-bridge.jar', style: InkType.label(p.ink)),
+        const SizedBox(height: 6),
+        InkTextField(controller: _jar, mono: true, hint: _detectedJar ?? 'Path to ink-bridge.jar', onSubmitted: (_) => _savePaths()),
+        _Field(
+          label: 'Start with Ink',
+          child: InkSwitch(value: App.settings.autoStartBridge, onChanged: (v) => App.settings.update((s) => s.autoStartBridge = v)),
+        ),
+        if (ext.bridgeLog.isNotEmpty) ...[
+          const SizedBox(height: Gap.sm),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: InkButton(label: _showLog ? 'Hide log' : 'Show log', dense: true, style: InkButtonStyle.ghost, onPressed: () => setState(() => _showLog = !_showLog)),
+          ),
+          if (_showLog)
+            Container(
+              height: 200,
+              margin: const EdgeInsets.only(top: Gap.sm),
+              padding: const EdgeInsets.all(Gap.md),
+              decoration: BoxDecoration(color: Colors.black.withValues(alpha: .3), borderRadius: BorderRadius.circular(10), border: Border.all(color: p.hairline)),
+              child: SingleChildScrollView(
+                reverse: true,
+                child: SelectableText(ext.bridgeLog.join('\n'), style: InkType.numeric(p.inkMuted, size: 11)),
+              ),
+            ),
+        ],
+      ],
+    ]);
+  }
+}
+
+class _Updates extends StatelessWidget {
+  const _Updates();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    final u = App.appUpdater;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) {
+        if (u.state == UpdateState.off) {
+          return _Field(
+            label: 'Updates',
+            help: kIsWeb
+                ? 'The preview build doesn’t update itself.'
+                : updateRepo.isEmpty
+                    ? 'This copy was built by hand, so it doesn’t look for updates. Copies from a release do.'
+                    : 'Only copies installed with the Ink installer update themselves.',
+            child: Text(u.currentVersion, style: InkType.numeric(p.inkMuted)),
+          );
+        }
+        final r = u.release;
+        final String status;
+        Widget action = InkButton(label: 'Check now', style: InkButtonStyle.ghost, onPressed: u.check);
+        switch (u.state) {
+          case UpdateState.checking:
+            status = 'Checking…';
+            action = const InkButton(label: 'Check now', style: InkButtonStyle.ghost, busy: true);
+          case UpdateState.downloading:
+            status = 'Downloading Ink ${r?.version} · ${(u.progress * 100).round()}%';
+            action = const SizedBox.shrink();
+          case UpdateState.ready:
+            status = 'Ink ${r?.version} is ready. It installs when you restart or close Ink.';
+            action = InkButton(label: 'Restart to update', style: InkButtonStyle.primary, onPressed: restartToUpdate);
+          case UpdateState.installing:
+            status = 'Installing…';
+            action = const SizedBox.shrink();
+          case UpdateState.failed:
+            status = u.error ?? 'Couldn’t check for updates.';
+          case UpdateState.upToDate:
+            status = 'You have the latest version, ${u.currentVersion}.';
+          case UpdateState.idle:
+          case UpdateState.off:
+            status = r != null && compareVersions(r.version, u.currentVersion) > 0 ? 'Ink ${r.version} is out.' : 'Ink checks GitHub for new versions every few hours.';
+            if (r != null && compareVersions(r.version, u.currentVersion) > 0) {
+              action = InkButton(label: 'Download', style: InkButtonStyle.primary, onPressed: u.download);
+            }
+        }
+        return Column(children: [
+          _Field(label: 'Ink ${u.currentVersion}', help: status, child: action),
+          _Field(
+            label: 'Update automatically',
+            help: 'Download new versions in the background and install them when Ink closes.',
+            child: InkSwitch(value: App.settings.autoUpdate, onChanged: (v) => App.settings.update((s) => s.autoUpdate = v)),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+class _About extends StatelessWidget {
+  const _About();
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _Field(label: 'Version', child: Text(App.appUpdater.currentVersion, style: InkType.numeric(p.inkMuted))),
+      _Field(label: 'Plugin engine', child: Text(App.lnRuntime.engineName, style: InkType.caption(p.inkMuted))),
+      _Field(
+        label: 'Data folder',
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: SelectableText(App.store.kv.location ?? 'In memory (preview build)', style: InkType.code(p.inkMuted, size: 11.5)),
+        ),
+      ),
+      const SizedBox(height: Gap.md),
+      Text(
+        'Ink is an independent desktop client. It isn’t affiliated with LNReader or Aniyomi; it reads their extension formats. Content comes from the sites those extensions talk to.',
+        style: InkType.caption(p.inkFaint).copyWith(height: 1.5),
+      ),
+    ]);
+  }
+}

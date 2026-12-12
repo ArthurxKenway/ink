@@ -1,0 +1,20 @@
+{
+  "repos": {
+    "novel": [],
+    "anime": []
+  },
+  "addons": [],
+  "feeds": [
+    { "url": "https://feeds.bbci.co.uk/news/rss.xml", "title": "BBC News" },
+    { "url": "https://news.google.com/rss/search?q=site:cnn.com&hl=en-US&gl=US&ceid=US:en", "title": "CNN" },
+    { "url": "https://feeds.feedburner.com/ign/all", "title": "IGN" }
+  ],
+  "siteRules": [],
+  "settings": {
+    "adBlock": true,
+    "adBlockRecommended": true,
+    "adBlockAdult": false,
+    "dns": "system",
+    "splitTls": false
+  }
+}

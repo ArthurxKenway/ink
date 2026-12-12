@@ -1,0 +1,41 @@
+# Builds Ink from this source tree and installs it to /opt/ink.
+# Run from this folder:  makepkg -si
+pkgname=ink
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Anime, light novels and your games in one console-style app"
+arch=('x86_64')
+license=('custom')
+depends=('gtk3' 'libepoxy' 'mpv')
+makedepends=('clang' 'cmake' 'ninja' 'pkgconf' 'git')
+optdepends=(
+  'java-runtime>=17: anime extensions (ink-bridge)'
+  'steam: find and launch your Steam games'
+  'heroic-games-launcher-bin: find and launch Epic games'
+  'wine: start Windows .exe games added by hand'
+)
+options=('!strip' '!debug')
+source=('ink.desktop')
+sha256sums=('SKIP')
+
+_src="$startdir/../.."
+
+build() {
+  cd "$_src"
+  if ! command -v flutter >/dev/null; then
+    echo "Flutter isn't installed. Install it first, e.g. from the AUR: yay -S flutter-bin" >&2
+    return 1
+  fi
+  flutter config --enable-linux-desktop >/dev/null
+  flutter pub get
+  flutter build linux --release
+}
+
+package() {
+  cd "$_src"
+  install -d "$pkgdir/opt/ink" "$pkgdir/usr/bin"
+  cp -a build/linux/x64/release/bundle/. "$pkgdir/opt/ink/"
+  ln -s /opt/ink/ink "$pkgdir/usr/bin/ink"
+  install -Dm644 "$srcdir/ink.desktop" "$pkgdir/usr/share/applications/app.ink.desktop"
+  install -Dm644 assets/icon/ink.png "$pkgdir/usr/share/pixmaps/app.ink.png"
+}

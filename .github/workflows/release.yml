@@ -1,0 +1,97 @@
+# Publishes Ink for Windows whenever the version in pubspec.yaml changes.
+#
+# Bump `version:` in pubspec.yaml (say 1.0.0+1 -> 1.0.1+2), push, and this builds
+# the app, ink-bridge and the installer, then publishes them as release v1.0.1.
+# Every installed copy of Ink checks the latest release every few hours,
+# downloads the installer, checks its SHA-256 and installs it when Ink closes.
+#
+# Pushes that don't change the version do nothing. To rebuild a version, delete
+# its release and tag on GitHub and run this workflow by hand (Actions tab).
+name: Release
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v$version is already released; nothing to do."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.8
+          cache: true
+
+      - name: Build ink-bridge
+        working-directory: bridge
+        run: ./gradlew.bat shadowJar --no-daemon
+
+      - name: Build Ink
+        run: >
+          flutter build windows --release
+          --build-name=${{ env.VERSION }} --build-number=${{ github.run_number }}
+          --dart-define=INK_VERSION=${{ env.VERSION }}
+          --dart-define=INK_UPDATE_REPO=${{ github.repository }}
+
+      # The installer trims this JDK to the runtime ink-bridge needs (jlink).
+      - name: Bundle Java
+        shell: pwsh
+        run: Copy-Item -Recurse $env:JAVA_HOME build\windows\x64\runner\Release\jre
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1 -Version $env:VERSION
+          $exe = "installer\out\InkSetup-$env:VERSION.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
+          Set-Content -NoNewline -Encoding ascii "$exe.sha256" "$hash  InkSetup-$env:VERSION.exe"
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:VERSION" `
+            "installer\out\InkSetup-$env:VERSION.exe" `
+            "installer\out\InkSetup-$env:VERSION.exe.sha256" `
+            --title "Ink $env:VERSION" --generate-notes --target $env:GITHUB_SHA

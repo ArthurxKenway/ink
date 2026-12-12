@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ink
+GenericName=Media and game library
+Comment=Anime, light novels and your games in one console-style app
+Exec=ink
+Icon=app.ink
+Terminal=false
+Categories=AudioVideo;Video;Game;
+StartupWMClass=app.ink
+Keywords=anime;novel;manga;games;steam;

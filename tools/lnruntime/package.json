@@ -1,0 +1,21 @@
+{
+  "name": "ink-lnruntime",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Builds the JS runtime Ink uses to host LNReader plugins inside QuickJS.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node test/harness.mjs"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.2.0",
+    "cheerio": "1.0.0-rc.12",
+    "core-js": "^3.39.0",
+    "dayjs": "^1.11.13",
+    "htmlparser2": "^9.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "quickjs-emscripten": "^0.31.0"
+  }
+}
