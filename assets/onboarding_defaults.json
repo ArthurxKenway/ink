@@ -1,0 +1,15 @@
+{
+  "novelRepos": [],
+  "animeRepos": [],
+  "stremioAddons": [
+    "https://v3-cinemeta.strem.io/manifest.json"
+  ],
+  "feeds": [],
+  "settings": {
+    "adBlock": true,
+    "adBlockRecommended": true,
+    "adBlockAdult": false,
+    "dns": "system",
+    "splitTls": false
+  }
+}

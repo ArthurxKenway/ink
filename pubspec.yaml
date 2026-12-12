@@ -72,7 +72,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/js/
-    - assets/default_setup.json
+    - assets/onboarding_defaults.json
   fonts:
     - family: Geist
       fonts:

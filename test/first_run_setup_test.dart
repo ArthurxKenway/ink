@@ -94,11 +94,52 @@ Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 50))
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('the bundled default_setup.json loads and parses', () async {
+  test('the bundled onboarding_defaults.json loads and parses', () async {
     final j = FirstRunSetup.parse(await rootBundle.loadString(FirstRunSetup.asset));
     expect(j, isNotNull);
-    expect(j!['feeds'], isNotEmpty);
-    expect(j['settings'], isA<Map>());
+    for (final k in ['novelRepos', 'animeRepos', 'stremioAddons', 'feeds']) {
+      expect(j![k], isA<List>(), reason: k);
+    }
+    expect(j!['stremioAddons'], contains('https://v3-cinemeta.strem.io/manifest.json'));
+  });
+
+  test('the onboarding keys add repositories, addons and feeds, and start the engines', () async {
+    final r = _Rig();
+    var engines = 0;
+    final setup = FirstRunSetup(
+      store: r.store,
+      settings: r.settings,
+      backups: r.backups,
+      addons: r.addons,
+      syncRepositories: () async => r.synced++,
+      startEngines: () async => engines++,
+      loadAsset: () async => jsonEncode({
+        'novelRepos': ['https://repo.test/novel.json'],
+        'animeRepos': ['https://repo.test/anime.json', '  '],
+        'stremioAddons': ['https://addon.test/manifest.json'],
+        'feeds': ['https://news.test/rss'],
+      }),
+    );
+    final seen = <bool>[];
+    setup.addListener(() => seen.add(setup.busy));
+    await setup.runIfNeeded(freshInstall: true);
+    await setup.done;
+    expect(r.settings.lnRepos, contains('https://repo.test/novel.json'));
+    expect(r.settings.aniRepos, ['https://repo.test/anime.json']);
+    expect(r.addons.addons.map((a) => a.id), ['test.addon']);
+    expect(r.feeds.feeds.map((f) => f.url), ['https://news.test/rss']);
+    expect(engines, 1);
+    expect(r.synced, 1);
+    expect(seen, [true, false], reason: 'the banner shows while it works, then goes');
+    expect(await r.store.readJson(FirstRunSetup.doneKey), isTrue);
+  });
+
+  test('installs that finished the older setup count as onboarded', () async {
+    final r = _Rig();
+    await r.store.writeNow(FirstRunSetup.legacyDoneKey, true);
+    await r.setup(jsonEncode(_setup)).runIfNeeded(freshInstall: true);
+    expect(r.settings.aniRepos, isEmpty);
+    expect(await r.store.readJson(FirstRunSetup.doneKey), isTrue);
   });
 
   test('parse: missing, empty or broken files give nothing', () {

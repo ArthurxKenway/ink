@@ -9,21 +9,28 @@ import '../downloads/site_rules.dart';
 import 'backup.dart';
 import 'store.dart';
 
-/// The bundled starter setup: repositories, addons, news sources, site rules and
-/// a few settings, applied the first time Ink opens so there's nothing to set up.
+/// The bundled starter setup (`assets/onboarding_defaults.json`), applied the
+/// first time Ink opens so nobody has to paste repository or addon addresses.
 ///
-/// The file uses the same shape as a backup (`repos`, `addons`, `feeds`) plus
-/// `siteRules` and `settings`. Every part is optional; a missing, empty or broken
-/// file just means Ink starts with nothing added.
-class FirstRunSetup {
+/// Keys: `novelRepos`, `animeRepos` (repository index addresses), `stremioAddons`
+/// (manifest addresses), `feeds` (site or RSS addresses, or `{url, title}`), and
+/// optionally `siteRules` and `settings`. The backup shape (`repos`, `addons`)
+/// works too. Every part is optional; a missing, empty or broken file just means
+/// Ink starts with nothing added.
+///
+/// While the addons are checked, the engines start and the repository indexes
+/// load, [busy] is true and Ink shows "Setting up your extensions & catalogs…".
+class FirstRunSetup extends ChangeNotifier {
   FirstRunSetup({
     required this.store,
     required this.settings,
     required this.backups,
     required this.addons,
     required Future<void> Function() syncRepositories,
+    Future<void> Function()? startEngines,
     Future<String?> Function()? loadAsset,
   })  : _sync = syncRepositories,
+        _engines = startEngines,
         _loadAsset = loadAsset ?? _bundled;
 
   final Store store;
@@ -31,10 +38,21 @@ class FirstRunSetup {
   final Backups backups;
   final StremioAddonService addons;
   final Future<void> Function() _sync;
+  final Future<void> Function()? _engines;
   final Future<String?> Function() _loadAsset;
 
-  static const asset = 'assets/default_setup.json';
-  static const doneKey = 'hasInitializedDefaults';
+  static const asset = 'assets/onboarding_defaults.json';
+  static const doneKey = 'hasCompletedOnboarding';
+
+  /// What earlier versions wrote when they had set up; such installs are done too.
+  static const legacyDoneKey = 'hasInitializedDefaults';
+
+  /// The addons, engines and repository indexes are being set up.
+  bool busy = false;
+  Future<void>? _running;
+
+  /// Finishes when the background part of the last setup does.
+  Future<void> get done => _running ?? Future.value();
 
   /// Settings the file may set: Web ad blocking and the network options.
   static const settingKeys = {'adBlock', 'adBlockRecommended', 'adBlockAdult', 'adBlockLists', 'adBlockDomains', 'dns', 'splitTls'};
@@ -68,6 +86,10 @@ class FirstRunSetup {
   Future<void> runIfNeeded({required bool freshInstall}) async {
     try {
       if (await store.readJson(doneKey) == true) return;
+      if (await store.readJson(legacyDoneKey) == true) {
+        await store.writeNow(doneKey, true);
+        return;
+      }
       if (freshInstall) {
         final j = await load();
         if (j != null) apply(j, withSettings: true);
@@ -78,8 +100,8 @@ class FirstRunSetup {
     }
   }
 
-  /// Re-applies the bundled sources (Settings → Your data). Your library,
-  /// progress and settings stay as they are. Returns what was found, or null
+  /// Re-runs the setup (Settings → Your data → Re-run initial setup). Your
+  /// library, progress and settings stay as they are. Returns what was found, or null
   /// when there's no bundled setup.
   Future<DefaultSetupResult?> restoreSources() async {
     final j = await load();
@@ -89,16 +111,23 @@ class FirstRunSetup {
 
   /// Merges [j] in, then checks addons and fetches repository indexes in the background.
   DefaultSetupResult apply(Map<String, dynamic> j, {required bool withSettings}) {
+    List list(String k) => j[k] is List ? j[k] as List : const [];
+    List<String> urls(String k) => [for (final u in list(k)) if (u is String && u.trim().isNotEmpty) u.trim()];
     // Addons may be listed as manifest addresses or as saved manifests (as in a backup).
-    final rawAddons = j['addons'] is List ? j['addons'] as List : const [];
+    final rawAddons = [...list('stremioAddons'), ...list('addons')];
     final addonUrls = [for (final a in rawAddons) if (a is String && a.trim().isNotEmpty) a.trim()];
     final stored = [for (final a in rawAddons) if (a is Map) a];
     final feeds = [
       for (final f in (j['feeds'] is List ? j['feeds'] as List : const []))
         if (f is String && f.trim().isNotEmpty) {'url': f.trim()} else if (f is Map && f['url'] is String) f,
     ];
+    final oldRepos = j['repos'] is Map ? j['repos'] as Map : const {};
+    final repoLists = {
+      'novel': {...urls('novelRepos'), ...(oldRepos['novel'] is List ? oldRepos['novel'] as List : const [])}.toList(),
+      'anime': {...urls('animeRepos'), ...(oldRepos['anime'] is List ? oldRepos['anime'] as List : const [])}.toList(),
+    };
     final repos = backups.restoreSources({
-      if (j['repos'] is Map) 'repos': j['repos'],
+      'repos': repoLists,
       'addons': stored,
       'feeds': feeds,
     });
@@ -106,22 +135,30 @@ class FirstRunSetup {
     if (withSettings && j['settings'] is Map) applySettings(settings, Map<String, dynamic>.from(j['settings'] as Map));
     if (feeds.isNotEmpty) unawaited(store.writeNow('news-seeded', true)); // The file chose the news sources.
 
-    unawaited(_background([
+    _running = _background([
       ...addonUrls,
       for (final a in stored)
         if (a['baseUrl'] is String) a['baseUrl'] as String,
-    ]));
+    ]);
     return DefaultSetupResult(repositories: repos, addons: addonUrls.length + stored.length, feeds: feeds.length, siteRules: rules);
   }
 
   /// Fetches each addon's manifest (installing or refreshing it when it answers)
   /// and the repository indexes, so Browse and Movies & TV fill in right away.
   Future<void> _background(List<String> addonUrls) async {
-    await Future.wait([
-      for (final u in addonUrls)
-        addons.fetchManifest(u).then(addons.install).catchError((Object e) => debugPrint('FirstRunSetup: addon $u: $e')),
-      _sync().catchError((Object e) => debugPrint('FirstRunSetup: repositories: $e')),
-    ]);
+    busy = true;
+    notifyListeners();
+    try {
+      await Future.wait([
+        for (final u in addonUrls)
+          addons.fetchManifest(u).then(addons.install).catchError((Object e) => debugPrint('FirstRunSetup: addon $u: $e')),
+        if (_engines != null) _engines().catchError((Object e) => debugPrint('FirstRunSetup: engines: $e')),
+        _sync().catchError((Object e) => debugPrint('FirstRunSetup: repositories: $e')),
+      ]);
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
   }
 
   /// Adds rules for sites that have none yet. Returns how many were added.

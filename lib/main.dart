@@ -7,6 +7,7 @@ import 'downloads/link_handler.dart';
 import 'platform/form_factor.dart';
 import 'theme/ink_theme.dart';
 import 'screens/onboarding_screen.dart';
+import 'ui/setup_banner.dart';
 import 'ui/shell.dart';
 
 Future<void> main(List<String> args) async {
@@ -84,6 +85,8 @@ class _InkAppState extends State<InkApp> with WindowListener {
         theme: buildInkTheme(InkType.look = InkLooks.byId(App.settings.look)),
         // The welcome screens until you finish them, then Ink itself.
         home: App.settings.onboarded ? const AppShell() : const OnboardingScreen(),
+        // While the first-launch setup works in the background, a note at the bottom.
+        builder: (context, child) => Stack(children: [child!, const SetupBanner()]),
       ),
     );
   }

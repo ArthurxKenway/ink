@@ -339,11 +339,11 @@ class _DataState extends State<_Data> {
       final r = await App.firstRun.restoreSources();
       if (!mounted) return;
       if (r == null) {
-        toast(context, 'This copy of Ink has no default sources.');
+        toast(context, 'This copy of Ink has no initial setup.');
       } else {
         toast(context, r.repositories > 0
-            ? 'Default sources restored: ${r.repositories} repositor${r.repositories == 1 ? 'y' : 'ies'} added. Checking them now.'
-            : 'Default sources restored. Checking them now.');
+            ? 'Setting up again: ${r.repositories} repositor${r.repositories == 1 ? 'y' : 'ies'} added.'
+            : 'Setting up your extensions & catalogs again.');
       }
     } finally {
       if (mounted) setState(() => _defaultsBusy = false);
@@ -441,9 +441,9 @@ class _DataState extends State<_Data> {
         child: InkButton(label: 'Open backup…', icon: Icons.upload_rounded, busy: _busy, onPressed: _import),
       ),
       _Field(
-        label: 'Restore default sources',
-        help: 'Adds back the repositories, addons, news sources and site rules Ink comes with. Your library, progress and settings stay as they are.',
-        child: InkButton(label: 'Restore defaults', icon: Icons.restore_rounded, style: InkButtonStyle.ghost, busy: _defaultsBusy, onPressed: _defaultsBusy ? null : _restoreDefaults),
+        label: 'Re-run initial setup',
+        help: 'Adds back the extension repositories, addons and news sources Ink starts with, and checks them again. Your library, progress and settings stay as they are.',
+        child: InkButton(label: 'Re-run setup', icon: Icons.restore_rounded, style: InkButtonStyle.ghost, busy: _defaultsBusy, onPressed: _defaultsBusy ? null : _restoreDefaults),
       ),
       _Field(
         label: 'Import from MyAnimeList',
