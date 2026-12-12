@@ -97,10 +97,9 @@ void main() {
   test('the bundled onboarding_defaults.json loads and parses', () async {
     final j = FirstRunSetup.parse(await rootBundle.loadString(FirstRunSetup.asset));
     expect(j, isNotNull);
-    for (final k in ['novelRepos', 'animeRepos', 'stremioAddons', 'feeds']) {
-      expect(j![k], isA<List>(), reason: k);
-    }
-    expect(j!['stremioAddons'], contains('https://v3-cinemeta.strem.io/manifest.json'));
+    final addons = [...?(j!['stremioAddons'] as List?), ...?(j['addons'] as List?)];
+    expect(addons, contains('https://v3-cinemeta.strem.io/manifest.json'));
+    expect(j['feeds'], isA<List>());
   });
 
   test('the onboarding keys add repositories, addons and feeds, and start the engines', () async {

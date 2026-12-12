@@ -1,10 +1,15 @@
 {
-  "novelRepos": [],
-  "animeRepos": [],
-  "stremioAddons": [
-    "https://v3-cinemeta.strem.io/manifest.json"
+  "repos": {
+    "novel": [],
+    "anime": []
+  },
+  "addons": ["https://v3-cinemeta.strem.io/manifest.json"],
+  "feeds": [
+    { "url": "https://feeds.bbci.co.uk/news/rss.xml", "title": "BBC News" },
+    { "url": "https://news.google.com/rss/search?q=site:cnn.com&hl=en-US&gl=US&ceid=US:en", "title": "CNN" },
+    { "url": "https://feeds.feedburner.com/ign/all", "title": "IGN" }
   ],
-  "feeds": [],
+  "siteRules": [],
   "settings": {
     "adBlock": true,
     "adBlockRecommended": true,
