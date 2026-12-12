@@ -1,9 +1,9 @@
 {
   "repos": {
     "novel": [],
-    "anime": []
+    "anime": ["https://raw.githubusercontent.com/Suwayomi/tachiyomi-extension/repo/index.pb"]
   },
-  "addons": ["https://v3-cinemeta.strem.io/manifest.json"],
+  "addons": ["https://torrentio.strem.fun/manifest.json", "https://v3-cinemeta.strem.io/manifest.json"],
   "feeds": [
     { "url": "https://feeds.bbci.co.uk/news/rss.xml", "title": "BBC News" },
     { "url": "https://news.google.com/rss/search?q=site:cnn.com&hl=en-US&gl=US&ceid=US:en", "title": "CNN" },
