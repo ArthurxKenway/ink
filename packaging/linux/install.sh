@@ -63,7 +63,9 @@ say "Ink is installed in $dest."
 # Libraries Ink and its plugins load that this system can't find.
 missing_libs() {
   command -v ldd >/dev/null 2>&1 || return 0
-  for f in "$dest/ink" "$dest"/lib/*.so; do [ -f "$f" ] && ldd "$f" 2>/dev/null; done | sed -n 's/^[[:space:]]*\([^ ]*\) => not found.*/\1/p' | sort -u
+  # Checked through the app itself, so libraries it carries in lib/ are found;
+  # libjvm comes from Java when anime extensions start, not at launch.
+  ldd "$dest/ink" 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) => not found.*/\1/p' | grep -v '^libjvm' | sort -u
 }
 has_gtk() { ! missing_libs | grep -q 'libgtk-3'; }
 has_libmpv() {

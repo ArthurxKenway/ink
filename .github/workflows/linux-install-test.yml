@@ -41,12 +41,11 @@ jobs:
       - name: Check
         shell: bash
         run: |
-          set -x
-          ls -la "$HOME/.local/opt/ink" | head -n 20
-          test -x "$HOME/.local/opt/ink/ink"
+                    test -x "$HOME/.local/opt/ink/ink"
           test -f "$HOME/.local/share/applications/app.ink.desktop"
           command -v java && java -version
-          ldd "$HOME/.local/opt/ink/ink" "$HOME"/.local/opt/ink/lib/*.so > /tmp/ldd.txt 2>&1 || true
+          ldd "$HOME/.local/opt/ink/ink" > /tmp/ldd.txt 2>&1 || true
+          grep -E 'libmpv|libgtk-3' /tmp/ldd.txt
           if grep 'not found' /tmp/ldd.txt; then echo "Missing libraries above."; exit 1; fi
           echo "Every library Ink loads is present."
 
