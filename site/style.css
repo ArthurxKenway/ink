@@ -111,6 +111,10 @@ h1 { font-size: clamp(38px, 5.4vw, 62px); line-height: 1.04; }
 .card .note { font-size: 14px; color: var(--muted); margin: 16px 0 0; }
 .card pre { margin: 18px 0 0; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
 .card pre code { background: none; border: none; padding: 0; font-size: 13px; line-height: 1.7; }
+.card .lead { font-size: 14.5px; color: var(--muted); margin: 0; }
+.card pre.copy { position: relative; padding-right: 72px; }
+.copy-btn { position: absolute; top: 8px; right: 8px; height: 28px; padding: 0 10px; border: 1px solid var(--rule-strong); border-radius: 5px; background: var(--field); font: 500 12.5px var(--sans); color: var(--ink); cursor: pointer; }
+.copy-btn:hover { border-color: var(--ink); }
 .sums { font-size: 13.5px; color: var(--faint); margin-top: 22px; }
 
 /* FAQ */

@@ -1,0 +1,53 @@
+# Runs the Linux install script on fresh copies of the common distros, as root,
+# and checks that Ink ends up installed with every library it needs.
+name: Linux install test
+
+on:
+  push:
+    branches: [main, master]
+    paths: ['packaging/linux/**', 'site/install.sh', '.github/workflows/linux-install-test.yml']
+  workflow_dispatch:
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'debian:trixie', 'fedora:latest', 'archlinux:latest', 'opensuse/tumbleweed']
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - name: Tools a bare container lacks
+        run: |
+          if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -y -qq curl ca-certificates tar gzip findutils >/dev/null
+          elif command -v dnf >/dev/null; then dnf install -y -q curl tar gzip findutils glibc-common
+          elif command -v pacman >/dev/null; then pacman -Sy --noconfirm --needed curl tar gzip findutils
+          elif command -v zypper >/dev/null; then zypper --non-interactive install curl tar gzip findutils
+          fi
+
+      - uses: actions/checkout@v5
+
+      - name: Unpack the latest release with this install script
+        run: |
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/Ink-linux-x64.tar.gz" -o /tmp/ink.tar.gz
+          mkdir -p /tmp/ink && tar -xzf /tmp/ink.tar.gz -C /tmp/ink
+          dir=$(find /tmp/ink -maxdepth 1 -type d -name 'Ink-*-linux-x64')
+          cp packaging/linux/install.sh "$dir/install.sh"
+          echo "INK_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Install
+        run: sh "$INK_DIR/install.sh" --yes --no-launch
+
+      - name: Check
+        run: |
+          test -x "$HOME/.local/opt/ink/ink"
+          test -f "$HOME/.local/share/applications/app.ink.desktop"
+          java -version
+          missing=$(ldd "$HOME/.local/opt/ink/ink" "$HOME"/.local/opt/ink/lib/*.so | grep 'not found' || true)
+          if [ -n "$missing" ]; then echo "Missing libraries:"; echo "$missing"; exit 1; fi
+          echo "Every library Ink loads is present."
+
+      - name: Uninstall
+        run: |
+          sh "$INK_DIR/install.sh" --remove
+          test ! -e "$HOME/.local/opt/ink"

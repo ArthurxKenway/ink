@@ -31,6 +31,19 @@
     hero.href = direct[os];
   }
 
+  // Copy buttons on commands. The command line follows the address this page is on.
+  var cmd = document.getElementById('linux-cmd');
+  if (cmd && host) cmd.textContent = 'curl -fsSL ' + location.origin + '/' + repo + '/install.sh | sh';
+  document.querySelectorAll('[data-copy]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var text = document.getElementById(b.getAttribute('data-copy')).textContent;
+      navigator.clipboard.writeText(text).then(function () {
+        b.textContent = 'Copied';
+        setTimeout(function () { b.textContent = 'Copy'; }, 1600);
+      });
+    });
+  });
+
   function size(bytes) { return bytes ? '· ' + Math.round(bytes / 1048576) + ' MB' : ''; }
   function set(sel, fn) { document.querySelectorAll(sel).forEach(fn); }
 

@@ -105,12 +105,10 @@
       </article>
       <article class="card" data-os="linux">
         <h3>Linux</h3>
-        <p class="req">64-bit, with mpv and Java 17+</p>
-        <a class="btn primary" data-asset="linux" data-repo-link data-path="/releases/latest/download/Ink-linux-x64.tar.gz" href="https://github.com/ArthurxKenway/ink/releases/latest/download/Ink-linux-x64.tar.gz">Download for Linux</a>
-        <p class="file"><span data-name="linux">Ink-linux-x64.tar.gz</span> <span data-size="linux"></span></p>
-        <pre><code>tar -xzf Ink-linux-x64.tar.gz
-cd Ink-*-linux-x64 && ./install.sh</code></pre>
-        <p class="note">Installs for your user only. Run <code>./install.sh --remove</code> to uninstall. On Arch, see <a data-repo-link data-path="/tree/main/packaging/arch" href="https://github.com/ArthurxKenway/ink/tree/main/packaging/arch">the PKGBUILD</a>.</p>
+        <p class="req">64-bit, Ubuntu 24.04, Debian 13, Fedora 40, Arch, openSUSE or newer</p>
+        <p class="lead">Paste this in a terminal. It downloads Ink, installs what it needs (mpv, Java), and adds it to your app menu.</p>
+        <pre class="copy"><code id="linux-cmd">curl -fsSL https://arthurxkenway.github.io/ink/install.sh | sh</code><button type="button" class="copy-btn" data-copy="linux-cmd">Copy</button></pre>
+        <p class="note">Or <a data-asset="linux" data-repo-link data-path="/releases/latest/download/Ink-linux-x64.tar.gz" href="https://github.com/ArthurxKenway/ink/releases/latest/download/Ink-linux-x64.tar.gz">download the .tar.gz</a> <span data-size="linux"></span>, unpack it and run <code>./install.sh</code>. To uninstall, run <code>./install.sh --remove</code>.</p>
       </article>
     </div>
     <p class="sums">Every download has a SHA-256 checksum next to it on <a data-repo-link data-path="/releases" href="https://github.com/ArthurxKenway/ink/releases">the releases page</a>.</p>
@@ -124,7 +122,7 @@ cd Ink-*-linux-x64 && ./install.sh</code></pre>
     </details>
     <details>
       <summary>How do updates work?</summary>
-      <p>On Windows, Ink checks for a new version every few hours, downloads it in the background, checks it against its published checksum, and installs it when you close Ink. You can also press <em>Restart to update</em>, or turn this off in Settings → Updates. On Linux, download the new version and run <code>./install.sh</code> again.</p>
+      <p>On Windows, Ink checks for a new version every few hours, downloads it in the background, checks it against its published checksum, and installs it when you close Ink. You can also press <em>Restart to update</em>, or turn this off in Settings → Updates. On Linux, run the install command again: it replaces the old version and keeps your library.</p>
     </details>
     <details>
       <summary>Where is my data kept?</summary>
@@ -132,7 +130,7 @@ cd Ink-*-linux-x64 && ./install.sh</code></pre>
     </details>
     <details>
       <summary>Why do anime extensions need Java?</summary>
-      <p>Aniyomi extensions are Android packages. Ink runs them in a small Java helper. The Windows installer includes the Java it needs; on Linux, install Java 17 or newer from your package manager.</p>
+      <p>Aniyomi extensions are Android packages. Ink runs them in a small Java helper. The Windows installer includes the Java it needs, and the Linux install command adds it from your package manager if it’s missing.</p>
     </details>
     <details>
       <summary>Is it open source?</summary>
