@@ -98,16 +98,27 @@ if [ -n "$need" ]; then
         if apt-cache show libmpv2 >/dev/null 2>&1; then pkgs="$pkgs libmpv2"; else pkgs="$pkgs libmpv1"; fi ;;
       esac
       case "$need" in *java*)
-        if apt-cache show openjdk-21-jre-headless >/dev/null 2>&1; then pkgs="$pkgs openjdk-21-jre-headless"; else pkgs="$pkgs openjdk-17-jre-headless"; fi ;;
+        for j in openjdk-25-jre-headless openjdk-21-jre-headless openjdk-17-jre-headless; do
+          if apt-cache show "$j" >/dev/null 2>&1; then pkgs="$pkgs $j"; break; fi
+        done ;;
       esac ;;
     dnf)
       case "$need" in *gtk*) pkgs="$pkgs gtk3" ;; esac
       case "$need" in *mpv*) pkgs="$pkgs mpv-libs" ;; esac
-      case "$need" in *java*) pkgs="$pkgs java-21-openjdk-headless" ;; esac ;;
+      case "$need" in *java*)
+        # Each Fedora carries one or two Java versions; take the first it has.
+        for j in java-25-openjdk-headless java-21-openjdk-headless java-latest-openjdk-headless java-17-openjdk-headless; do
+          if dnf -q list --available "$j" >/dev/null 2>&1 || rpm -q "$j" >/dev/null 2>&1; then pkgs="$pkgs $j"; break; fi
+        done ;;
+      esac ;;
     zypper)
       case "$need" in *gtk*) pkgs="$pkgs libgtk-3-0" ;; esac
       case "$need" in *mpv*) pkgs="$pkgs libmpv2" ;; esac
-      case "$need" in *java*) pkgs="$pkgs java-21-openjdk-headless" ;; esac ;;
+      case "$need" in *java*)
+        for j in java-25-openjdk-headless java-21-openjdk-headless java-17-openjdk-headless; do
+          if zypper -q info "$j" 2>/dev/null | grep -q "^Name *: *$j"; then pkgs="$pkgs $j"; break; fi
+        done ;;
+      esac ;;
     pacman)
       case "$need" in *gtk*) pkgs="$pkgs gtk3" ;; esac
       case "$need" in *mpv*) pkgs="$pkgs mpv" ;; esac
