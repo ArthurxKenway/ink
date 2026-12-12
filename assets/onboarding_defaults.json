@@ -1,7 +1,7 @@
 {
   "repos": {
     "novel": [],
-    "anime": ["https://raw.githubusercontent.com/Suwayomi/tachiyomi-extension/repo/index.pb"]
+    "anime": ["https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json"]
   },
   "addons": ["https://torrentio.strem.fun/manifest.json", "https://v3-cinemeta.strem.io/manifest.json"],
   "feeds": [
