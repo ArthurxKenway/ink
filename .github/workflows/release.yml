@@ -171,6 +171,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Copies with fixed names, so .../releases/latest/download/<name> always works.
+          cp dist/InkSetup-*.exe dist/Ink-windows-x64-setup.exe
+          cp dist/Ink-*-linux-x64.tar.gz dist/Ink-linux-x64.tar.gz
           ls -l dist
           gh release create "v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" --title "Ink $VERSION" --generate-notes --target "$GITHUB_SHA"

@@ -19,11 +19,16 @@
   // Which system is this?
   var ua = navigator.userAgent;
   var os = /Windows/i.test(ua) ? 'windows' : (/Linux/i.test(ua) && !/Android/i.test(ua)) ? 'linux' : null;
+  var direct = {
+    windows: base + '/releases/latest/download/Ink-windows-x64-setup.exe',
+    linux: base + '/releases/latest/download/Ink-linux-x64.tar.gz',
+  };
   if (os) {
     var card = document.querySelector('.card[data-os="' + os + '"]');
     if (card) card.classList.add('mine');
     var hero = document.getElementById('hero-download');
     hero.textContent = 'Download for ' + (os === 'windows' ? 'Windows' : 'Linux');
+    hero.href = direct[os];
   }
 
   function size(bytes) { return bytes ? '· ' + Math.round(bytes / 1048576) + ' MB' : ''; }
@@ -40,23 +45,19 @@
       }
       if (rel.html_url) set('[data-notes]', function (e) { e.href = rel.html_url; });
       var find = {
-        windows: function (n) { return /^InkSetup-.*\.exe$/i.test(n); },
-        linux: function (n) { return /linux-x64\.tar\.gz$/i.test(n); },
+        windows: function (n) { return n === 'Ink-windows-x64-setup.exe'; },
+        linux: function (n) { return n === 'Ink-linux-x64.tar.gz'; },
       };
-      var urls = {};
       (rel.assets || []).forEach(function (a) {
         Object.keys(find).forEach(function (k) {
           if (!find[k](a.name)) return;
-          urls[k] = a.browser_download_url;
-          set('[data-asset="' + k + '"]', function (e) { e.href = a.browser_download_url; });
-          set('[data-name="' + k + '"]', function (e) { e.textContent = a.name; });
           set('[data-size="' + k + '"]', function (e) { e.textContent = size(a.size); });
         });
       });
-      if (os && urls[os]) document.getElementById('hero-download').href = urls[os];
     })
     .catch(function () {
+      // GitHub's lookup is rate-limited; the download links work without it.
       document.getElementById('hero-meta').textContent = 'No account needed';
-      set('.download .sub', function (e) { e.innerHTML = 'The latest version is on <a href="' + base + '/releases/latest">the releases page</a>.'; });
+      set('.download .sub', function (e) { e.innerHTML = 'The latest version. <a href="' + base + '/releases/latest">What’s new</a>'; });
     });
 })();

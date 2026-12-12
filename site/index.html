@@ -99,16 +99,16 @@
       <article class="card" data-os="windows">
         <h3>Windows</h3>
         <p class="req">Windows 10 or 11, 64-bit</p>
-        <a class="btn primary" data-asset="windows" href="https://github.com/ArthurxKenway/ink/releases/latest">Download for Windows</a>
-        <p class="file"><span data-name="windows">InkSetup.exe</span> <span data-size="windows"></span></p>
+        <a class="btn primary" data-asset="windows" data-repo-link data-path="/releases/latest/download/Ink-windows-x64-setup.exe" href="https://github.com/ArthurxKenway/ink/releases/latest/download/Ink-windows-x64-setup.exe">Download for Windows</a>
+        <p class="file"><span data-name="windows">Ink-windows-x64-setup.exe</span> <span data-size="windows"></span></p>
         <p class="note">Updates itself. Windows may say it “protected your PC” because the installer isn’t signed yet: choose <em>More info</em>, then <em>Run anyway</em>.</p>
       </article>
       <article class="card" data-os="linux">
         <h3>Linux</h3>
         <p class="req">64-bit, with mpv and Java 17+</p>
-        <a class="btn primary" data-asset="linux" href="https://github.com/ArthurxKenway/ink/releases/latest">Download for Linux</a>
+        <a class="btn primary" data-asset="linux" data-repo-link data-path="/releases/latest/download/Ink-linux-x64.tar.gz" href="https://github.com/ArthurxKenway/ink/releases/latest/download/Ink-linux-x64.tar.gz">Download for Linux</a>
         <p class="file"><span data-name="linux">Ink-linux-x64.tar.gz</span> <span data-size="linux"></span></p>
-        <pre><code>tar -xzf Ink-*-linux-x64.tar.gz
+        <pre><code>tar -xzf Ink-linux-x64.tar.gz
 cd Ink-*-linux-x64 && ./install.sh</code></pre>
         <p class="note">Installs for your user only. Run <code>./install.sh --remove</code> to uninstall. On Arch, see <a data-repo-link data-path="/tree/main/packaging/arch" href="https://github.com/ArthurxKenway/ink/tree/main/packaging/arch">the PKGBUILD</a>.</p>
       </article>
