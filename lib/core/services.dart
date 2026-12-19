@@ -81,7 +81,7 @@ class App {
       settings: settings,
       backups: backups,
       addons: addons,
-      syncRepositories: () => Future.wait([extensions.refreshAvailable(MediaKind.novel), extensions.refreshAvailable(MediaKind.anime)]),
+      syncRepositories: () => Future.wait([extensions.refreshAvailable(MediaKind.novel), extensions.refreshAvailable(MediaKind.anime), extensions.refreshAvailable(MediaKind.manga)]),
       // The engines extensions run in: the LNReader plugin engine and ink-bridge.
       startEngines: () => Future.wait([
         lnRuntime.ensureReady(),

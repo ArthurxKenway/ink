@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
 import eu.kanade.tachiyomi.network.HttpException
+import eu.kanade.tachiyomi.source.Source as MangaSource
 import eu.kanade.tachiyomi.network.interceptor.CloudflareBypassException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -75,6 +76,14 @@ class BridgeServer(
             val given = ex.requestHeaders.getFirst("X-Ink-Token")?.toByteArray(StandardCharsets.UTF_8)
             if (given == null || !MessageDigest.isEqual(given, tokenBytes)) {
                 throw BridgeError(401, "internal", "Missing or wrong X-Ink-Token")
+            }
+            // A manga page's picture goes back as the image itself, not JSON.
+            val parts = ex.requestURI.path.trim('/').split('/')
+            if (parts.size == 3 && parts[0] == "manga" && parts[2] == "image" && ex.requestMethod.equals("POST", true)) {
+                val id = parts[1].toLongOrNull() ?: throw BridgeError(404, "notfound", "Bad source id ${parts[1]}")
+                val source = extensions.mangaSource(id) ?: throw BridgeError(404, "notfound", "No installed manga source with id $id")
+                mangaImage(ex, source)
+                return
             }
             val result = route(ex)
             send(ex, 200, result)
@@ -158,8 +167,102 @@ class BridgeServer(
                 sourceCall(source, method, parts[2], ex)
             }
 
+            parts.size == 3 && parts[0] == "manga" -> {
+                val id = parts[1].toLongOrNull() ?: throw BridgeError(404, "notfound", "Bad source id ${parts[1]}")
+                val source = extensions.mangaSource(id) ?: throw BridgeError(404, "notfound", "No installed manga source with id $id")
+                mangaCall(source, method, parts[2], ex)
+            }
+
             else -> throw BridgeError(404, "notfound", "No route for $method ${ex.requestURI.path}")
         }
+    }
+
+    // ------------------------------------------------------------ manga (Mihon sources)
+
+    @Suppress("DEPRECATION")
+    private fun mangaCall(source: MangaSource, method: String, op: String, ex: HttpExchange): JsonElement =
+        runBlocking(Dispatchers.IO) {
+            when ("$method $op") {
+                "GET popular" -> source.getPopularManga(page(ex)).toJson()
+
+                "GET latest" -> {
+                    if (!source.supportsLatest) throw BridgeError(404, "notfound", "${source.name} has no latest list")
+                    source.getLatestUpdates(page(ex)).toJson()
+                }
+
+                "POST search" -> {
+                    val b = bodyObject(ex)
+                    val q = (b["query"] as? JsonPrimitive)?.contentOrNull ?: ""
+                    val p = (b["page"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(1) ?: 1
+                    val filters = source.getFilterList()
+                    (b["filters"] as? JsonArray)?.let { filters.applyJson(it) }
+                    source.getSearchManga(p, q, filters).toJson()
+                }
+
+                "GET filters" -> source.getFilterList().toJson()
+
+                "POST details" -> {
+                    val input = bodyObject(ex).toSManga()
+                    val result = source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = false).manga()
+                    // Detail parsers often leave url/title unset; Mihon keeps the caller's values.
+                    if (runCatching { result.url }.isFailure) result.url = input.url
+                    if (runCatching { result.title }.getOrNull().isNullOrBlank()) result.title = input.title
+                    if (result.thumbnail_url == null) result.thumbnail_url = input.thumbnail_url
+                    result.initialized = true
+                    result.toJson()
+                }
+
+                "POST episodes", "POST chapters" -> {
+                    val manga = bodyObject(ex).toSManga()
+                    val chapters = source.getMangaUpdate(manga, emptyList(), fetchDetails = false, fetchChapters = true).chapters()
+                    if (source is eu.kanade.tachiyomi.source.online.HttpSource) chapters.forEach { source.prepareNewChapter(it, manga) }
+                    JsonArray(chapters.map { it.toJson() })
+                }
+
+                "POST pages" -> {
+                    val chapter = bodyObject(ex).toSChapter()
+                    val pages = source.getPageList(chapter)
+                    JsonArray(pages.mapIndexed { i, p -> p.toJson(i) })
+                }
+
+                "GET preferences" -> JsonArray(mangaPreferenceScreen(source).preferences.filter { it.key != null }.map { it.toJson() })
+
+                "POST preferences" -> {
+                    val b = bodyObject(ex)
+                    val key = (b["key"] as? JsonPrimitive)?.contentOrNull ?: throw BridgeError(400, "internal", "key is required")
+                    val value = b["value"] ?: throw BridgeError(400, "internal", "value is required")
+                    val pref = mangaPreferenceScreen(source).findPreference<androidx.preference.Preference>(key)
+                        ?: throw BridgeError(404, "notfound", "${source.name} has no setting $key")
+                    if (!pref.applyJsonValue(value)) throw BridgeError(400, "internal", "${source.name} rejected that value")
+                    JsonObject(emptyMap())
+                }
+
+                else -> throw BridgeError(404, "notfound", "No route for $method /manga/${source.id}/$op")
+            }
+        }
+
+    /** One page's picture, through the source's own client (some sources unscramble images there). */
+    private fun mangaImage(ex: HttpExchange, source: MangaSource) {
+        val http = source as? eu.kanade.tachiyomi.source.online.HttpSource
+            ?: throw BridgeError(501, "internal", "${source.name} does not serve images")
+        val page = bodyObject(ex).toPage()
+        runBlocking(Dispatchers.IO) {
+            if (page.imageUrl.isNullOrBlank()) page.imageUrl = http.getImageUrl(page)
+            http.getImage(page).use { res ->
+                val bytes = res.body.bytes()
+                ex.responseHeaders.set("Content-Type", res.header("Content-Type") ?: "image/jpeg")
+                ex.responseHeaders.set("Cache-Control", "max-age=86400")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+        }
+    }
+
+    private fun mangaPreferenceScreen(source: MangaSource): androidx.preference.PreferenceScreen {
+        if (source !is eu.kanade.tachiyomi.source.ConfigurableSource) return androidx.preference.PreferenceScreen(AndroidHost.application(), null)
+        val screen = androidx.preference.PreferenceScreen(AndroidHost.application(), source.getSourcePreferences())
+        source.setupPreferenceScreen(screen)
+        return screen
     }
 
     private fun page(ex: HttpExchange): Int = query(ex)["page"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
@@ -320,7 +423,8 @@ class BridgeServer(
     private fun overrides(source: Any, name: String): Boolean {
         var c: Class<*>? = source.javaClass
         while (c != null && c != Any::class.java &&
-            c != AnimeHttpSource::class.java && c != ParsedAnimeHttpSource::class.java
+            c != AnimeHttpSource::class.java && c != ParsedAnimeHttpSource::class.java &&
+            c != eu.kanade.tachiyomi.source.online.HttpSource::class.java && c != eu.kanade.tachiyomi.source.online.ParsedHttpSource::class.java
         ) {
             if (c.declaredMethods.any { it.name == name }) return true
             c = c.superclass

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../core/models.dart';
 import 'filters.dart';
 
@@ -35,4 +37,22 @@ abstract class NovelSource extends InkSource {
 
 abstract class AnimeSource extends InkSource {
   Future<List<VideoStream>> videos(Unit episode);
+}
+
+/// One page of a manga chapter.
+class MangaPage {
+  const MangaPage({required this.index, this.url = '', this.imageUrl});
+  final int index;
+  final String url;
+  final String? imageUrl;
+
+  Map<String, dynamic> toJson() => {'index': index, 'url': url, 'imageUrl': imageUrl};
+}
+
+abstract class MangaSource extends InkSource {
+  /// The pages of a chapter, in reading order.
+  Future<List<MangaPage>> pages(Unit chapter);
+
+  /// One page's picture, as encoded image bytes.
+  Future<Uint8List> image(MangaPage page);
 }

@@ -59,7 +59,7 @@ class Extensions extends ChangeNotifier {
   Future<({Uri base, String token})> _connection() async {
     _lastUse = DateTime.now();
     if (_conn == null) {
-      if (!_launcher.supported) throw InkException('Anime sources need the desktop app.');
+      if (!_launcher.supported) throw InkException('Anime and manga sources need the desktop app.');
       await (_starting ??= startBridge(quiet: true).whenComplete(() => _starting = null));
     }
     final c = _conn;
@@ -158,9 +158,9 @@ class Extensions extends ChangeNotifier {
       for (final ext in _aniInstalled)
         for (final s in (ext['sources'] as List? ?? const []).cast<Map>())
           SourceRef(
-            id: 'ani:${s['id']}',
+            id: '${s['kind'] == 'manga' ? 'manga' : 'ani'}:${s['id']}',
             name: s['name'] ?? ext['name'],
-            kind: MediaKind.anime,
+            kind: s['kind'] == 'manga' ? MediaKind.manga : MediaKind.anime,
             lang: _langLabel(s['lang'] ?? ext['lang'] ?? ''),
             iconUrl: ext['iconUrl'],
             site: s['baseUrl'],
@@ -181,6 +181,11 @@ class Extensions extends ChangeNotifier {
       final ref = sources.firstWhere((s) => s.id == sourceId,
           orElse: () => throw InkException('This anime source is no longer installed.'));
       return AniyomiSource(_bridge, ref, baseUrl: ref.site);
+    }
+    if (sourceId.startsWith('manga:')) {
+      final ref = sources.firstWhere((s) => s.id == sourceId,
+          orElse: () => throw InkException('This manga source is no longer installed.'));
+      return MihonSource(_bridge, ref, baseUrl: ref.site);
     }
     throw InkException('Unknown source $sourceId');
   }
@@ -206,14 +211,14 @@ class Extensions extends ChangeNotifier {
     _loadingAvailable.add(kind);
     availableErrors[kind] = null;
     notifyListeners();
-    final repos = kind == MediaKind.novel ? _settings.lnRepos : _settings.aniRepos;
+    final repos = _settings.reposFor(kind);
     final all = <String, ExtensionListing>{};
     final errors = <String>[];
     for (final repo in repos) {
       try {
         final items = kind == MediaKind.novel
             ? await ln.fetchRepo(repo)
-            : parseAniyomiIndex(repo, (await _http.get(repo)).json());
+            : parseAniyomiIndex(repo, (await _http.get(repo)).json(), kind: kind);
         for (final i in items) {
           all.putIfAbsent(i.id, () => i);
         }

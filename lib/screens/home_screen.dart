@@ -36,7 +36,7 @@ class _Item {
       ? 'GAME'
       : item!.entry.isAddon
           ? (item!.entry.path.startsWith('movie/') ? 'MOVIE' : 'SHOW')
-          : (item!.entry.kind == MediaKind.anime ? 'ANIME' : 'NOVEL');
+          : item!.entry.kind.adjective.toUpperCase();
 
   String get detail {
     if (game != null) {
@@ -152,7 +152,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ('New episodes & chapters', [for (final i in take(all.where((i) => (lib.freshUnits[i.entry.key] ?? 0) > 0))) _titleTile(i)]),
           ('Your games', [for (final g in games.where((g) => !keep.contains(g.id) && g.installed).take(20)) _gameTile(g)]),
           ('Plan to watch', [for (final i in take(all.where((i) => i.listStatus == ListStatus.planned && i.entry.kind == MediaKind.anime))) _titleTile(i)]),
-          ('Plan to read', [for (final i in take(all.where((i) => i.listStatus == ListStatus.planned && i.entry.kind == MediaKind.novel))) _titleTile(i)]),
+          ('Plan to read', [for (final i in take(all.where((i) => i.listStatus == ListStatus.planned && i.entry.kind.reads))) _titleTile(i)]),
           ('Game backlog', [for (final g in games.where((g) => g.status == GameStatus.backlog && !keep.contains(g.id)).take(20)) _gameTile(g)]),
           ('On hold', [for (final i in take(all.where((i) => i.listStatus == ListStatus.paused))) _titleTile(i)]),
           ('Recently added', [for (final i in take([...all]..sort((a, b) => b.addedAt.compareTo(a.addedAt)))) _titleTile(i)]),
@@ -268,8 +268,8 @@ class _HeroContent extends StatelessWidget {
       );
     } else if (next != null && !it!.entry.isListOnly) {
       primary = InkButton(
-        label: it.lastUnitPath == null ? (it.entry.kind == MediaKind.novel ? 'Start reading' : 'Start watching') : 'Resume',
-        icon: it.entry.kind == MediaKind.novel ? Icons.menu_book_rounded : Icons.play_arrow_rounded,
+        label: it.lastUnitPath == null ? (it.entry.kind.reads ? 'Start reading' : 'Start watching') : 'Resume',
+        icon: it.entry.kind.reads ? Icons.menu_book_rounded : Icons.play_arrow_rounded,
         style: InkButtonStyle.primary,
         large: true,
         onPressed: () => openUnit(context, it.entry, next, it.units),
@@ -527,7 +527,7 @@ class _Stats extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.ink;
     final eps = items.where((i) => i.entry.kind == MediaKind.anime).fold<int>(0, (n, i) => n + i.doneCount);
-    final chs = items.where((i) => i.entry.kind == MediaKind.novel).fold<int>(0, (n, i) => n + i.doneCount);
+    final chs = items.where((i) => i.entry.kind.reads).fold<int>(0, (n, i) => n + i.doneCount);
     final done = items.where((i) => i.listStatus == ListStatus.completed).length;
     final scored = items.where((i) => i.tracking.score != null).toList();
     final mean = scored.isEmpty ? null : scored.fold<int>(0, (n, i) => n + i.tracking.score!) / scored.length;

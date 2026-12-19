@@ -94,7 +94,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
               ),
             ),
             Padding(padding: EdgeInsets.symmetric(horizontal: Gap.page), child: Divider(color: p.hairline)),
-            if (kind == MediaKind.anime) _BridgeBanner(state: App.extensions.bridgeState, message: App.extensions.bridgeMessage),
+            if (kind != MediaKind.novel) _BridgeBanner(state: App.extensions.bridgeState, message: App.extensions.bridgeMessage),
             Expanded(
               child: tab == _Tab.sources
                   ? _SourcesList(sources: installed, kind: kind, onFindMore: () {
@@ -167,9 +167,11 @@ class _SourcesList extends StatelessWidget {
     if (sources.isEmpty) {
       return Notice(
         title: 'No ${kind.adjective} sources installed',
-        body: kind == MediaKind.novel
-            ? 'Sources are LNReader plugins. Pick some from the Extensions tab; they install in a second.'
-            : 'Sources are Aniyomi extensions. Add a repository in Settings, then install from the Extensions tab.',
+        body: switch (kind) {
+          MediaKind.novel => 'Sources are LNReader plugins. Pick some from the Extensions tab; they install in a second.',
+          MediaKind.anime => 'Sources are Aniyomi extensions. Add a repository in Settings, then install from the Extensions tab.',
+          MediaKind.manga => 'Sources are Mihon (Tachiyomi) extensions. Add a repository in Settings, then install from the Extensions tab.',
+        },
         action: InkButton(label: 'Find extensions', style: InkButtonStyle.primary, onPressed: onFindMore),
       );
     }
@@ -352,13 +354,15 @@ class _ExtensionsListState extends State<_ExtensionsList> {
     final kind = widget.kind;
     final ext = App.extensions;
     final listings = ext.available(kind);
-    final repos = kind == MediaKind.novel ? App.settings.lnRepos : App.settings.aniRepos;
+    final repos = App.settings.reposFor(kind);
     if (repos.isEmpty) {
       return Notice(
-        title: 'No ${kind == MediaKind.novel ? 'LNReader' : 'Aniyomi'} repositories',
-        body: kind == MediaKind.anime
-            ? 'Ink doesn’t ship with an anime repository. Add the index.min.json URL of an Aniyomi extension repository you trust in Settings → Anime extensions.'
-            : 'Add an LNReader plugin repository (plugins.min.json) in Settings → Novel extensions.',
+        title: 'No ${switch (kind) { MediaKind.novel => 'LNReader', MediaKind.anime => 'Aniyomi', MediaKind.manga => 'Mihon' }} repositories',
+        body: switch (kind) {
+          MediaKind.anime => 'Ink doesn’t ship with an anime repository. Add the index.min.json URL of an Aniyomi extension repository you trust in Settings → Anime extensions.',
+          MediaKind.manga => 'Ink doesn’t ship with a manga repository. Add the index.min.json URL of a Mihon or Tachiyomi extension repository you trust in Settings → Manga extensions. Forks that keep the same format (Komikku, TachiyomiSY, Aniyomi’s manga side) work too.',
+          MediaKind.novel => 'Add an LNReader plugin repository (plugins.min.json) in Settings → Novel extensions.',
+        },
         action: InkButton(label: 'Open settings', onPressed: () => AppShell.of(context).go(Destination.settings)),
       );
     }

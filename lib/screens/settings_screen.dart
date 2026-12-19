@@ -55,6 +55,11 @@ class SettingsScreen extends StatelessWidget {
             description: 'Aniyomi extensions are Android packages. Ink runs them in ink-bridge, a small Java process it starts and stops for you.',
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_Bridge(), SizedBox(height: Gap.xl), _Repos(kind: MediaKind.anime)]),
           ),
+          _Section(
+            title: 'Manga extensions',
+            description: 'Mihon (Tachiyomi) extensions, and those of forks that keep the same format. They run in ink-bridge too, next to the anime ones.',
+            child: _Repos(kind: MediaKind.manga),
+          ),
           const _Section(
             title: 'Stremio addons',
             description: 'Addons that follow the open Stremio addon protocol power Movies & TV: catalogs, details and streams. Paste an addon’s manifest.json address to add it. Ink plays direct links; torrent results are listed but not played.',
@@ -386,7 +391,7 @@ class _DataState extends State<_Data> {
       String? last;
       for (final kind in MediaKind.values) {
         if (!items.any((i) => i.entry.kind == kind)) continue;
-        final path = await saveTextFile('ink-${kind == MediaKind.anime ? 'animelist' : 'novellist'}-$stamp.xml',
+        final path = await saveTextFile('ink-${switch (kind) { MediaKind.anime => 'animelist', MediaKind.novel => 'novellist', MediaKind.manga => 'mangalist' }}-$stamp.xml',
             Mal.export(items, kind), extensions: const ['xml'], label: 'MyAnimeList list');
         last = path ?? last;
       }
@@ -506,6 +511,7 @@ class _Content extends StatelessWidget {
     final langs = <String>{
       ...?App.extensions.available(MediaKind.novel)?.map((l) => l.lang),
       ...?App.extensions.available(MediaKind.anime)?.map((l) => l.lang),
+      ...?App.extensions.available(MediaKind.manga)?.map((l) => l.lang),
       ...s.languages,
     }.where((l) => l.isNotEmpty).toList()
       ..sort();
@@ -547,7 +553,7 @@ class _ReposState extends State<_Repos> {
     super.dispose();
   }
 
-  List<String> get repos => widget.kind == MediaKind.novel ? App.settings.lnRepos : App.settings.aniRepos;
+  List<String> get repos => App.settings.reposFor(widget.kind);
 
   void _add() {
     final url = _c.text.trim();
@@ -573,7 +579,7 @@ class _ReposState extends State<_Repos> {
         Padding(
           padding: const EdgeInsets.only(bottom: Gap.sm),
           child: Text(
-            widget.kind == MediaKind.anime ? 'None yet. Ink doesn’t bundle one; add a repository you trust.' : 'None.',
+            widget.kind != MediaKind.novel ? 'None yet. Ink doesn’t bundle one; add a repository you trust.' : 'None.',
             style: InkType.caption(p.inkFaint),
           ),
         ),

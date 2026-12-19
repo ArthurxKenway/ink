@@ -9,6 +9,7 @@ import '../sources/source.dart';
 import '../theme/ink_theme.dart';
 import '../ui/art.dart';
 import '../ui/cover.dart';
+import '../ui/image_viewer.dart';
 import '../ui/primitives.dart';
 import '../ui/shell.dart';
 import 'source_screen.dart';
@@ -174,7 +175,12 @@ class _EntryScreenState extends State<EntryScreen> {
                                 borderRadius: BorderRadius.circular(12),
                                 boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .6), blurRadius: 40, offset: const Offset(0, 20))],
                               ),
-                              child: ClipRRect(borderRadius: BorderRadius.circular(12), child: CoverImage(entry: entry)),
+                              child: ViewableImage(
+                                src: entry.cover,
+                                headers: entry.coverHeaders,
+                                title: entry.title,
+                                child: ClipRRect(borderRadius: BorderRadius.circular(12), child: CoverImage(entry: entry)),
+                              ),
                             ),
                           ),
                         ),
@@ -332,9 +338,9 @@ class _EntryScreenState extends State<EntryScreen> {
         Row(children: [
           InkButton(
             label: next == null
-                ? (entry.kind == MediaKind.novel ? 'Start reading' : 'Start watching')
+                ? (entry.kind.reads ? 'Start reading' : 'Start watching')
                 : '${started ? 'Continue' : 'Start'} · ${_short(next.name, entry.kind)}',
-            icon: entry.kind == MediaKind.novel ? Icons.menu_book_outlined : Icons.play_arrow_rounded,
+            icon: entry.kind.reads ? Icons.menu_book_outlined : Icons.play_arrow_rounded,
             style: InkButtonStyle.primary,
             autofocus: !entry.isListOnly,
             onPressed: next == null ? null : () => openUnit(context, entry, next, units),
@@ -410,7 +416,7 @@ class _EntryScreenState extends State<EntryScreen> {
 
   String _short(String name, MediaKind kind) {
     final m = RegExp(r'(\d+(\.\d+)?)').firstMatch(name);
-    if (m != null && name.length > 22) return '${kind == MediaKind.novel ? 'Ch.' : 'Ep.'} ${m.group(1)}';
+    if (m != null && name.length > 22) return '${kind.reads ? 'Ch.' : 'Ep.'} ${m.group(1)}';
     return name.length > 28 ? '${name.substring(0, 26)}…' : name;
   }
 }
@@ -504,7 +510,7 @@ class _UnitRow extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(left: Gap.md),
                         child: Text(
-                          kind == MediaKind.novel ? '${(progress!.position * 100).round()}%' : _time(progress!.position),
+                          kind.reads ? '${(progress!.position * 100).round()}%' : _time(progress!.position),
                           style: InkType.numeric(p.seal, size: 12),
                         ),
                       ),

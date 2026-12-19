@@ -3,14 +3,18 @@ library;
 
 enum MediaKind {
   novel,
-  anime;
+  anime,
+  manga;
 
-  String get unitName => this == novel ? 'Chapter' : 'Episode';
-  String get unitsName => this == novel ? 'Chapters' : 'Episodes';
-  String get label => this == novel ? 'Novels' : 'Anime';
+  /// Read (novels, manga) rather than watched (anime).
+  bool get reads => this != anime;
+
+  String get unitName => reads ? 'Chapter' : 'Episode';
+  String get unitsName => reads ? 'Chapters' : 'Episodes';
+  String get label => switch (this) { novel => 'Novels', anime => 'Anime', manga => 'Manga' };
 
   /// For phrases like "novel sources".
-  String get adjective => this == novel ? 'novel' : 'anime';
+  String get adjective => switch (this) { novel => 'novel', anime => 'anime', manga => 'manga' };
 }
 
 enum EntryStatus {

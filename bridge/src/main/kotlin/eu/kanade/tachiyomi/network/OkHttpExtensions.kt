@@ -132,6 +132,12 @@ fun OkHttpClient.newCachelessCallWithProgress(request: Request, listener: Progre
     return progressClient.newCall(request)
 }
 
+/** Mihon's form: resumes a partly downloaded image from [existingSize] bytes. */
+fun OkHttpClient.newCachelessCallWithProgress(request: Request, listener: ProgressListener, existingSize: Long): Call {
+    val req = if (existingSize > 0) request.newBuilder().header("Range", "bytes=$existingSize-").build() else request
+    return newCachelessCallWithProgress(req, listener)
+}
+
 // Aniyomi declares this with a context parameter; on the JVM that is the same signature
 // as a leading parameter, which is what extensions compiled against it call.
 fun <T> decodeFromJsonResponse(

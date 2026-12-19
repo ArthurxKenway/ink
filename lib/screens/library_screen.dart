@@ -68,7 +68,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       r = (titles: r.titles + x.titles, units: r.units + x.units, failed: r.failed + x.failed);
     }
     if (!context.mounted) return;
-    final what = kind == MediaKind.novel ? 'chapter' : (kind == MediaKind.anime ? 'episode' : 'update');
+    final what = kind == null ? 'update' : (kind!.reads ? 'chapter' : 'episode');
     final msg = r.units == 0
         ? 'Nothing new.'
         : '${r.units} new $what${r.units == 1 ? '' : 's'} in ${r.titles} title${r.titles == 1 ? '' : 's'}.';
@@ -209,7 +209,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   String _summary(List<LibraryItem> all) {
     final eps = all.where((i) => i.entry.kind == MediaKind.anime).fold<int>(0, (n, i) => n + i.doneCount);
-    final chs = all.where((i) => i.entry.kind == MediaKind.novel).fold<int>(0, (n, i) => n + i.doneCount);
+    final chs = all.where((i) => i.entry.kind.reads).fold<int>(0, (n, i) => n + i.doneCount);
     final scored = all.where((i) => i.tracking.score != null).toList();
     final mean = scored.isEmpty ? null : scored.fold<int>(0, (n, i) => n + i.tracking.score!) / scored.length;
     final fresh = all.where((i) => (App.library.freshUnits[i.entry.key] ?? 0) > 0).length;

@@ -53,11 +53,13 @@ fun LoadedExtension.toJson(): JsonObject = buildJsonObject {
     put("name", meta.name)
     put("versionName", meta.versionName)
     put("versionCode", meta.versionCode)
-    val langs = sources.map { it.lang }.distinct()
+    @Suppress("DEPRECATION")
+    val langs = (sources.map { it.lang } + mangaSources.map { runCatching { it.lang }.getOrNull()?.takeIf { l -> l.isNotEmpty() } ?: it.language }).distinct()
     put("lang", if (langs.size == 1) langs[0] else "all")
     put("nsfw", meta.nsfw)
     put("libVersion", meta.libVersion)
-    put("sources", JsonArray(sources.map { it.toSourceJson() }))
+    put("kind", meta.kind)
+    put("sources", JsonArray(sources.map { it.toSourceJson() } + mangaSources.map { it.toSourceJson() }))
     if (error != null) put("error", error)
 }
 

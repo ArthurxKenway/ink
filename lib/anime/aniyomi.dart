@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import '../core/models.dart';
 import '../platform/platform.dart';
@@ -56,19 +57,42 @@ class BridgeClient {
 
   Future<dynamic> source(String id, String op, {Object? body, Map<String, String>? query}) =>
       _req(body == null ? 'GET' : 'POST', '/sources/$id/$op', body: body, query: query);
+
+  /// The same calls for a manga (Mihon) source.
+  Future<dynamic> manga(String id, String op, {Object? body, Map<String, String>? query}) =>
+      _req(body == null ? 'GET' : 'POST', '/manga/$id/$op', body: body, query: query);
+
+  /// A manga page's picture, through the source (it may need the site's cookies or unscramble it).
+  Future<Uint8List> mangaImage(String id, Map<String, dynamic> page) async {
+    final c = await _connect();
+    final res = await _http.send(InkRequest(
+      c.base.replace(path: '/manga/$id/image').toString(),
+      method: 'POST',
+      headers: {'X-Ink-Token': c.token, 'Content-Type': 'application/json'},
+      body: utf8.encode(jsonEncode(page)),
+    ));
+    if (!res.ok) {
+      String msg = 'Couldn’t load this page (${res.status})';
+      try {
+        msg = jsonDecode(res.decode('utf-8'))['error'] ?? msg;
+      } catch (_) {}
+      throw InkException(msg);
+    }
+    return Uint8List.fromList(res.bytes);
+  }
 }
 
 /// Aniyomi repository index (index.min.json) → listings.
-List<ExtensionListing> parseAniyomiIndex(String repoUrl, dynamic json) {
-  if (json is! List) throw InkException('Not an Aniyomi repository index', hint: repoUrl);
+List<ExtensionListing> parseAniyomiIndex(String repoUrl, dynamic json, {MediaKind kind = MediaKind.anime}) {
+  if (json is! List) throw InkException(kind == MediaKind.manga ? 'Not a Mihon repository index' : 'Not an Aniyomi repository index', hint: repoUrl);
   final base = repoUrl.substring(0, repoUrl.lastIndexOf('/'));
   return [
     for (final raw in json)
       if (raw is Map && raw['pkg'] != null && raw['apk'] != null)
         ExtensionListing(
           id: raw['pkg'],
-          name: (raw['name'] as String? ?? raw['pkg']).replaceFirst(RegExp(r'^Aniyomi:\s*'), ''),
-          kind: MediaKind.anime,
+          name: (raw['name'] as String? ?? raw['pkg']).replaceFirst(RegExp(r'^(Aniyomi|Tachiyomi|Mihon):\s*'), ''),
+          kind: kind,
           lang: aniyomiLangName(raw['lang'] as String? ?? ''),
           version: raw['version']?.toString() ?? '${raw['code'] ?? ''}',
           downloadUrl: '$base/apk/${raw['apk']}',
@@ -212,6 +236,118 @@ class AniyomiSource extends AnimeSource {
       );
     }).toList();
   }
+
+  @override
+  String? webUrl(Entry entry) {
+    if (entry.path.startsWith('http')) return entry.path;
+    return baseUrl == null ? null : '$baseUrl${entry.path}';
+  }
+}
+
+
+/// One source of an installed Mihon (Tachiyomi) manga extension, run by ink-bridge.
+/// The bridge answers in the same shapes as for anime; chapters come as episodes.
+class MihonSource extends MangaSource {
+  MihonSource(this._client, this.ref, {this.baseUrl});
+
+  final BridgeClient _client;
+  @override
+  final SourceRef ref;
+  final String? baseUrl;
+
+  String get _sid => ref.id.substring('manga:'.length);
+
+  Entry _entry(Map m) => Entry(
+        sourceId: ref.id,
+        kind: MediaKind.manga,
+        path: m['url'] ?? '',
+        title: (m['title'] ?? '').toString().trim(),
+        cover: m['thumbnail_url'],
+        author: m['author'],
+        artist: m['artist'],
+        summary: m['description'],
+        genres: (m['genre'] as String? ?? '').split(RegExp(r'\s*,\s*')).where((g) => g.isNotEmpty).toList(),
+        status: EntryStatus.fromAniyomi(m['status'] as int?),
+        extra: Map<String, dynamic>.from(m),
+      );
+
+  Map<String, dynamic> _smanga(Entry e) => {
+        'url': e.path,
+        'title': e.title,
+        'thumbnail_url': e.cover,
+        ...e.extra,
+      };
+
+  CatalogPage _page(dynamic r) {
+    final m = Map<String, dynamic>.from(r);
+    return CatalogPage(
+      (m['animes'] as List).cast<Map>().map(_entry).toList(),
+      hasNextPage: m['hasNextPage'] == true,
+    );
+  }
+
+  @override
+  Future<CatalogPage> popular(int page) async => _page(await _client.manga(_sid, 'popular', query: {'page': '$page'}));
+
+  @override
+  Future<CatalogPage> latest(int page) async => _page(await _client.manga(_sid, 'latest', query: {'page': '$page'}));
+
+  @override
+  Future<CatalogPage> search(String query, int page) async =>
+      _page(await _client.manga(_sid, 'search', body: {'query': query, 'page': page}));
+
+  @override
+  Future<List<SourceFilter>> filters() async => parseAniyomiFilters(await _client.manga(_sid, 'filters'));
+
+  @override
+  Future<CatalogPage> filtered(String query, List<SourceFilter> filters, int page) async =>
+      _page(await _client.manga(_sid, 'search', body: {'query': query, 'page': page, 'filters': aniyomiFiltersJson(filters)}));
+
+  @override
+  Future<(Entry, List<Unit>)> details(Entry entry, {void Function(String status)? onProgress}) async {
+    final d = _entry(Map<String, dynamic>.from(await _client.manga(_sid, 'details', body: _smanga(entry))));
+    final detailed = Entry(
+      sourceId: ref.id,
+      kind: MediaKind.manga,
+      path: entry.path,
+      title: d.title.isEmpty ? entry.title : d.title,
+      cover: d.cover ?? entry.cover,
+      author: d.author,
+      artist: d.artist,
+      summary: d.summary,
+      genres: d.genres,
+      status: d.status,
+      extra: d.extra,
+    );
+    onProgress?.call('Loading chapters');
+    final chs = (await _client.manga(_sid, 'chapters', body: _smanga(detailed)) as List).cast<Map>();
+    // Mihon lists newest first; Ink stores reading order.
+    final units = chs.reversed
+        .map((m) => Unit(
+              path: m['url'],
+              name: (m['name'] ?? '').toString(),
+              number: (m['chapter_number'] as num?)?.toDouble(),
+              date: m['date_upload'] is num && m['date_upload'] > 0
+                  ? DateTime.fromMillisecondsSinceEpoch((m['date_upload'] as num).toInt()).toIso8601String()
+                  : null,
+              scanlator: m['scanlator'],
+              extra: Map<String, dynamic>.from(m),
+            ))
+        .toList();
+    return (detailed, units);
+  }
+
+  @override
+  Future<List<MangaPage>> pages(Unit chapter) async {
+    final r = await _client.manga(_sid, 'pages', body: {'url': chapter.path, 'name': chapter.name, ...chapter.extra});
+    return [
+      for (final p in (r as List).cast<Map>())
+        MangaPage(index: (p['index'] as num?)?.toInt() ?? 0, url: p['url'] as String? ?? '', imageUrl: p['imageUrl'] as String?),
+    ];
+  }
+
+  @override
+  Future<Uint8List> image(MangaPage page) => _client.mangaImage(_sid, page.toJson());
 
   @override
   String? webUrl(Entry entry) {

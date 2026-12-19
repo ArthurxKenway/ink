@@ -135,7 +135,7 @@ class _HistoryRow extends StatelessWidget {
                   InkButton(
                     label: 'Resume',
                     dense: true,
-                    icon: item.entry.kind == MediaKind.novel ? Icons.menu_book_rounded : Icons.play_arrow_rounded,
+                    icon: item.entry.kind.reads ? Icons.menu_book_rounded : Icons.play_arrow_rounded,
                     onPressed: () => openUnit(context, item.entry, unit, item.units),
                   ),
                 const SizedBox(width: 6),

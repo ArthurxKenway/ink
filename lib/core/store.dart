@@ -116,6 +116,11 @@ class Settings extends ChangeNotifier {
   ReaderPrefs reader = ReaderPrefs();
   List<String> lnRepos = [kDefaultLnRepo];
   List<String> aniRepos = [];
+
+  /// Mihon / Tachiyomi manga extension repositories (index.min.json).
+  List<String> mangaRepos = [];
+
+  List<String> reposFor(MediaKind k) => switch (k) { MediaKind.novel => lnRepos, MediaKind.anime => aniRepos, MediaKind.manga => mangaRepos };
   bool showNsfw = false;
   Set<String> languages = {'English'};
   String? javaPath;
@@ -183,6 +188,10 @@ class Settings extends ChangeNotifier {
   /// The last "What's new" window shown (see whats_new.dart).
   String? whatsNewSeen;
 
+  /// The manga reader's layout (MangaMode name) and its long strip's width.
+  String mangaMode = 'strip';
+  double mangaWidth = 900;
+
   Future<void> load() async {
     final j = await _store.readJson('settings');
     if (j is! Map) return;
@@ -190,6 +199,7 @@ class Settings extends ChangeNotifier {
     if (j['reader'] is Map) reader = ReaderPrefs.fromJson(Map<String, dynamic>.from(j['reader']));
     lnRepos = List<String>.from(j['lnRepos'] ?? lnRepos);
     aniRepos = List<String>.from(j['aniRepos'] ?? aniRepos);
+    mangaRepos = List<String>.from(j['mangaRepos'] ?? mangaRepos);
     showNsfw = j['showNsfw'] ?? false;
     languages = Set<String>.from(j['languages'] ?? languages);
     javaPath = j['javaPath'];
@@ -223,6 +233,8 @@ class Settings extends ChangeNotifier {
     onboarded = j['onboarded'] ?? true;
     autoUpdate = j['autoUpdate'] ?? true;
     whatsNewSeen = j['whatsNewSeen'] as String?;
+    mangaMode = j['mangaMode'] as String? ?? 'strip';
+    mangaWidth = (j['mangaWidth'] as num?)?.toDouble() ?? 900;
   }
 
   void update(void Function(Settings s) fn) {
@@ -233,6 +245,7 @@ class Settings extends ChangeNotifier {
           'reader': reader.toJson(),
           'lnRepos': lnRepos,
           'aniRepos': aniRepos,
+          'mangaRepos': mangaRepos,
           'showNsfw': showNsfw,
           'languages': languages.toList(),
           'javaPath': javaPath,
@@ -259,6 +272,8 @@ class Settings extends ChangeNotifier {
           'onboarded': onboarded,
           'autoUpdate': autoUpdate,
           'whatsNewSeen': whatsNewSeen,
+          'mangaMode': mangaMode,
+          'mangaWidth': mangaWidth,
         });
   }
 }
