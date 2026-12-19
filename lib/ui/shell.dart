@@ -32,6 +32,7 @@ import 'art.dart';
 import 'brand.dart';
 import 'gamepad.dart';
 import 'primitives.dart';
+import 'whats_new.dart';
 
 enum Destination {
   home('Home', Icons.home_rounded),
@@ -87,6 +88,12 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
       ..search = _search
       ..start = () => go(Destination.settings);
     _linkSub = incomingLinks.listen(_onLink);
+    if (Destination.shown.contains(Destination.music)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        if (mounted && await maybeShowWhatsNew(context) && mounted) go(Destination.music);
+      });
+    }
   }
 
   StreamSubscription<String>? _linkSub;

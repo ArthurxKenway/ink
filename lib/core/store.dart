@@ -180,6 +180,9 @@ class Settings extends ChangeNotifier {
   /// Download new versions of Ink by themselves and install them when Ink closes.
   bool autoUpdate = true;
 
+  /// The last "What's new" window shown (see whats_new.dart).
+  String? whatsNewSeen;
+
   Future<void> load() async {
     final j = await _store.readJson('settings');
     if (j is! Map) return;
@@ -219,6 +222,7 @@ class Settings extends ChangeNotifier {
     userName = j['userName'] as String?;
     onboarded = j['onboarded'] ?? true;
     autoUpdate = j['autoUpdate'] ?? true;
+    whatsNewSeen = j['whatsNewSeen'] as String?;
   }
 
   void update(void Function(Settings s) fn) {
@@ -254,6 +258,7 @@ class Settings extends ChangeNotifier {
           'userName': userName,
           'onboarded': onboarded,
           'autoUpdate': autoUpdate,
+          'whatsNewSeen': whatsNewSeen,
         });
   }
 }
