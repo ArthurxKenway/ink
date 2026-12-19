@@ -96,6 +96,7 @@ class _LyricsState extends State<_Lyrics> {
   List<LyricLine>? _lines;
   bool _loading = false;
   int _active = -1;
+  Duration _pos = Duration.zero;
   final Map<int, GlobalKey> _keys = {};
   MusicService get m => App.music;
 
@@ -137,14 +138,23 @@ class _LyricsState extends State<_Lyrics> {
 
   void _tick() {
     final l = _lines;
-    if (l == null || l.isEmpty || l.first.at == null) return;
-    final pos = m.position.value + const Duration(milliseconds: 250);
+    final t = m.current;
+    if (l == null || l.isEmpty || l.first.at == null || t == null) return;
+    final pos = m.position.value + const Duration(milliseconds: 250) - m.lyricsOffset(t);
     var i = -1;
     for (var k = 0; k < l.length; k++) {
       if (l[k].at! <= pos) i = k;
     }
-    if (i == _active) return;
-    setState(() => _active = i);
+    final words = i >= 0 && l[i].words != null;
+    if (i == _active) {
+      // Word-synced lines light up word by word.
+      if (words) setState(() => _pos = pos);
+      return;
+    }
+    setState(() {
+      _active = i;
+      _pos = pos;
+    });
     final ctx = _keys[i]?.currentContext;
     if (ctx != null) Scrollable.ensureVisible(ctx, alignment: .35, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
   }
@@ -177,12 +187,49 @@ class _LyricsState extends State<_Lyrics> {
     if (_loading || t.artist.isEmpty) return const Center(child: EnsoSpinner());
     if (l == null) return note('No lyrics found for “${t.title}”.');
     final synced = l.first.at != null;
+    final offset = m.lyricsOffset(t).inMilliseconds;
+    final from = m.lyricsFrom[t.id];
+    Widget lineText(int i, LyricLine line, TextStyle style) {
+      final w = line.words;
+      if (w == null || i != _active) return Text(line.text.isEmpty ? '♪' : line.text, style: style);
+      return Text.rich(TextSpan(children: [
+        for (final word in w)
+          TextSpan(text: word.text, style: style.copyWith(color: word.at <= _pos ? Colors.white : Colors.white.withValues(alpha: .45))),
+      ]));
+    }
+
     return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.lerp(p.seal, p.surface, .35)!, Color.lerp(p.seal, p.surface, .75)!]),
       ),
-      child: ListView(padding: const EdgeInsets.fromLTRB(Gap.xxl, Gap.xl, Gap.xxl, 200), children: [
-        if (!synced) Padding(padding: const EdgeInsets.only(bottom: Gap.lg), child: Text('These lyrics aren’t synced to the song yet.', style: InkType.caption(Colors.white70))),
+      child: ListView(padding: const EdgeInsets.fromLTRB(Gap.xxl, Gap.lg, Gap.xxl, 200), children: [
+        Row(children: [
+          Expanded(
+            child: Text(
+              [
+                if (from != null) 'Lyrics from $from',
+                switch (lyricTiming(l)) {
+                  LyricTiming.words => 'synced word by word',
+                  LyricTiming.lines => 'synced line by line',
+                  LyricTiming.none => 'not synced to the song',
+                },
+              ].join(' · '),
+              style: InkType.caption(Colors.white70),
+            ),
+          ),
+          if (synced) ...[
+            InkIconButton(icon: Icons.remove_rounded, tooltip: 'Show lyrics earlier', size: 28, color: Colors.white, onPressed: () => m.nudgeLyrics(t, -500)),
+            GestureDetector(
+              onTap: offset == 0 ? null : () => m.nudgeLyrics(t, 0),
+              child: Tooltip(
+                message: offset == 0 ? 'Timing' : 'Put the timing back',
+                child: Text(offset == 0 ? 'Timing' : '${offset > 0 ? '+' : ''}${(offset / 1000).toStringAsFixed(1)} s', style: InkType.numeric(Colors.white70)),
+              ),
+            ),
+            InkIconButton(icon: Icons.add_rounded, tooltip: 'Show lyrics later', size: 28, color: Colors.white, onPressed: () => m.nudgeLyrics(t, 500)),
+          ],
+        ]),
+        const SizedBox(height: Gap.md),
         for (final (i, line) in l.indexed)
           Padding(
             key: _keys.putIfAbsent(i, GlobalKey.new),
@@ -190,14 +237,14 @@ class _LyricsState extends State<_Lyrics> {
             child: MouseRegion(
               cursor: synced ? SystemMouseCursors.click : MouseCursor.defer,
               child: GestureDetector(
-                onTap: synced ? () => m.seek(line.at!) : null,
-                child: AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 200),
-                  style: InkType.heading(
+                onTap: synced ? () => m.seek(line.at! + m.lyricsOffset(t)) : null,
+                child: lineText(
+                  i,
+                  line,
+                  InkType.heading(
                     !synced || i == _active ? Colors.white : (i < _active ? Colors.white.withValues(alpha: .75) : Colors.black.withValues(alpha: .55)),
                     size: 30,
                   ).copyWith(fontWeight: FontWeight.w800, height: 1.3),
-                  child: Text(line.text.isEmpty ? '♪' : line.text),
                 ),
               ),
             ),
@@ -218,6 +265,7 @@ class _Settings extends StatefulWidget {
 class _SettingsState extends State<_Settings> {
   late final _lyrics = TextEditingController(text: App.music.lyricsSource);
   bool _updating = false;
+  Future<List<(String, String)>>? _devices;
 
   @override
   void dispose() {
@@ -268,6 +316,32 @@ class _SettingsState extends State<_Settings> {
           ),
         ),
       row('Normalize volume', 'Plays every song at about the same loudness.', InkSwitch(value: m.normalize, onChanged: m.setNormalize)),
+      row('Skip silence', 'Cuts the quiet at the start and end of songs, and long gaps in them.', InkSwitch(value: m.skipSilence, onChanged: m.setSkipSilence)),
+      row(
+        'Sound output',
+        'Where the music plays: speakers, headphones…',
+        FutureBuilder<List<(String, String)>>(
+          future: _devices ??= m.outputDevices(),
+          builder: (context, snap) {
+            final list = snap.data ?? [(m.outputDevice, m.outputDevice == 'auto' ? 'System default' : m.outputDevice)];
+            final value = list.any((d) => d.$1 == m.outputDevice) ? m.outputDevice : list.first.$1;
+            return ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260),
+              child: DropdownButton<String>(
+                value: value,
+                isExpanded: true,
+                underline: const SizedBox.shrink(),
+                dropdownColor: p.raised,
+                style: InkType.label(p.ink),
+                items: [for (final (id, name) in list) DropdownMenuItem(value: id, child: Text(name, overflow: TextOverflow.ellipsis))],
+                onChanged: (v) {
+                  if (v != null) m.setOutputDevice(v);
+                },
+              ),
+            );
+          },
+        ),
+      ),
       section('Equalizer'),
       row('Equalizer', 'Shape the sound with presets or your own settings.', InkSwitch(value: m.eqOn, onChanged: (v) => m.setEq(on: v))),
       AnimatedOpacity(
@@ -322,6 +396,35 @@ class _SettingsState extends State<_Settings> {
       section('Playback'),
       row('Autoplay', 'When your music ends, similar songs keep playing.', InkSwitch(value: m.autoplay, onChanged: m.setAutoplay)),
       row(
+        'Crossfade',
+        m.crossfade == 0 ? 'Off: each song plays to its end before the next.' : 'The next song fades in over the last ${m.crossfade} seconds.',
+        SizedBox(
+          width: 240,
+          child: Row(children: [
+            Expanded(
+              child: Slider(value: m.crossfade.toDouble(), max: 12, divisions: 12, activeColor: p.seal, onChanged: (v) => m.setCrossfade(v.round())),
+            ),
+            SizedBox(width: 34, child: Text(m.crossfade == 0 ? 'Off' : '${m.crossfade} s', style: InkType.numeric(p.inkMuted))),
+          ]),
+        ),
+      ),
+      row(
+        'Playback speed',
+        'Faster or slower without changing the pitch.',
+        SizedBox(
+          width: 240,
+          child: Row(children: [
+            Expanded(
+              child: Slider(value: m.speed, min: .5, max: 2, divisions: 30, activeColor: p.seal, onChanged: m.setSpeed),
+            ),
+            GestureDetector(
+              onTap: () => m.setSpeed(1),
+              child: SizedBox(width: 42, child: Text('${m.speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×', style: InkType.numeric(m.speed == 1 ? p.inkMuted : p.seal))),
+            ),
+          ]),
+        ),
+      ),
+      row(
         'Smart Shuffle',
         'With shuffle on, slips in songs that fit what you’re playing. Tap the shuffle button twice to turn it on.',
         InkSwitch(value: m.smartShuffle, onChanged: (_) => m.cycleShuffle()),
@@ -333,9 +436,26 @@ class _SettingsState extends State<_Settings> {
         '(as LRCLIB-style services do).',
         style: InkType.caption(p.inkMuted),
       ),
+      const SizedBox(height: Gap.xs),
+      Text('Add more than one, one on each line: Ink asks them all and picks the lyrics with the best timing.', style: InkType.caption(p.inkMuted)),
       const SizedBox(height: Gap.md),
-      Row(children: [
-        Expanded(child: InkTextField(controller: _lyrics, mono: true, hint: 'https://…?artist={artist}&title={title}&duration={duration}')),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: TextField(
+            controller: _lyrics,
+            minLines: 1,
+            maxLines: 5,
+            style: InkType.code(p.ink),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'https://…?artist={artist}&title={title}&duration={duration}',
+              hintStyle: InkType.code(p.inkFaint),
+              filled: true,
+              fillColor: p.raised,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+            ),
+          ),
+        ),
         const SizedBox(width: Gap.sm),
         InkButton(
           label: 'Save',
@@ -346,6 +466,34 @@ class _SettingsState extends State<_Settings> {
           },
         ),
       ]),
+      section('Downloads'),
+      Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
+        for (final q in AudioQuality.values)
+          MusicChip(label: 'Download: ${q.label}', on: m.downloadQuality == q, onTap: () => m.setDownloadQuality(q)),
+      ]),
+      const SizedBox(height: Gap.sm),
+      FutureBuilder<String>(
+        future: m.downloadFolder(),
+        builder: (context, snap) => row(
+          'Download folder',
+          snap.data ?? '',
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            if (m.downloadDir.isNotEmpty)
+              InkButton(label: 'Use Ink’s folder', style: InkButtonStyle.ghost, dense: true, onPressed: () => setState(() => m.setDownloadDir(''))),
+            InkButton(
+              label: 'Change',
+              style: InkButtonStyle.secondary,
+              dense: true,
+              onPressed: () async {
+                final dir = await local.pickMusicFolder();
+                if (dir != null) setState(() => m.setDownloadDir(dir));
+              },
+            ),
+            const SizedBox(width: Gap.sm),
+            InkButton(label: 'Open', style: InkButtonStyle.ghost, dense: true, onPressed: () async => local.revealFolder(await m.downloadFolder())),
+          ]),
+        ),
+      ),
       section('Storage'),
       row(
         'Downloaded songs',
@@ -514,8 +662,9 @@ class _Box extends StatelessWidget {
   }
 }
 
-/// The full-screen player: big art over a blurred copy of it, with the controls.
-class FullScreenPlayer extends StatelessWidget {
+/// The full-screen player: big art on colours taken from it, a visualizer, and the
+/// lyrics or the queue alongside.
+class FullScreenPlayer extends StatefulWidget {
   const FullScreenPlayer({super.key});
 
   static Future<void> open(BuildContext context) => Navigator.of(context, rootNavigator: true).push(
@@ -527,6 +676,27 @@ class FullScreenPlayer extends StatelessWidget {
       );
 
   @override
+  State<FullScreenPlayer> createState() => _FullScreenPlayerState();
+}
+
+enum _Side { none, lyrics, queue }
+
+class _FullScreenPlayerState extends State<FullScreenPlayer> {
+  _Side _side = _Side.none;
+  String? _tintFor;
+  Color _tint = const Color(0xFF1E1A2A);
+
+  void _toggle(_Side s) => setState(() => _side = _side == s ? _Side.none : s);
+
+  void _loadTint(Track t) {
+    if (_tintFor == t.id) return;
+    _tintFor = t.id;
+    artColor(t.art).then((c) {
+      if (mounted && c != null && _tintFor == t.id) setState(() => _tint = c);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final m = App.music;
     return Scaffold(
@@ -534,7 +704,13 @@ class FullScreenPlayer extends StatelessWidget {
       body: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+          const SingleActivator(LogicalKeyboardKey.keyN): () => Navigator.of(context).pop(),
           const SingleActivator(LogicalKeyboardKey.space): m.toggle,
+          const SingleActivator(LogicalKeyboardKey.keyL): () => _toggle(_Side.lyrics),
+          const SingleActivator(LogicalKeyboardKey.keyQ): () => _toggle(_Side.queue),
+          const SingleActivator(LogicalKeyboardKey.keyM): m.toggleMute,
+          const SingleActivator(LogicalKeyboardKey.arrowRight, control: true): m.next,
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, control: true): m.previous,
         },
         child: Focus(
           autofocus: true,
@@ -545,53 +721,163 @@ class FullScreenPlayer extends StatelessWidget {
               if (t == null) {
                 return Center(child: InkButton(label: 'Close', onPressed: () => Navigator.of(context).pop()));
               }
-              return Stack(fit: StackFit.expand, children: [
-                ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60),
-                  child: Opacity(opacity: .55, child: MusicArt(url: t.art, radius: 0)),
+              _loadTint(t);
+              final dark = Color.lerp(_tint, Colors.black, .55)!;
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 700),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [_tint, dark, Colors.black]),
                 ),
-                Container(color: Colors.black.withValues(alpha: .35)),
-                SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(48),
-                    child: Column(children: [
-                      Row(children: [
-                        Expanded(child: Text(m.playingFrom == null ? 'Now playing' : 'Playing from ${m.playingFrom}', style: InkType.label(Colors.white70))),
-                        InkIconButton(icon: Icons.close_fullscreen_rounded, tooltip: 'Exit full screen · Esc', color: Colors.white, onPressed: () => Navigator.of(context).pop()),
-                      ]),
-                      const Spacer(),
-                      LayoutBuilder(builder: (context, c) {
-                        final art = (c.maxWidth * .3).clamp(160.0, 420.0);
-                        return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                          DecoratedBox(
-                            decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .5), blurRadius: 40, offset: const Offset(0, 12))]),
-                            child: MusicArt(url: t.art, size: art, radius: 8),
-                          ),
-                          const SizedBox(width: 40),
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(t.title, style: InkType.display(Colors.white, size: 52).copyWith(fontWeight: FontWeight.w800), maxLines: 2, overflow: TextOverflow.ellipsis),
-                              const SizedBox(height: Gap.sm),
-                              Text(t.artist, style: InkType.heading(Colors.white70, size: 24), maxLines: 1, overflow: TextOverflow.ellipsis),
-                            ]),
-                          ),
-                        ]);
-                      }),
-                      const SizedBox(height: 40),
-                      Theme(
-                        data: Theme.of(context),
-                        child: const FullScreenControls(),
-                      ),
-                    ]),
+                child: Stack(fit: StackFit.expand, children: [
+                  ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 80, sigmaY: 80),
+                    child: Opacity(opacity: .25, child: MusicArt(url: t.art, radius: 0)),
                   ),
-                ),
-              ]);
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 220,
+                    child: IgnorePointer(child: _Visualizer(playing: m.playing, color: Color.lerp(_tint, Colors.white, .35)!)),
+                  ),
+                  SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(48, 32, 48, 40),
+                      child: Column(children: [
+                        Row(children: [
+                          Expanded(child: Text(m.playingFrom == null ? 'Now playing' : 'Playing from ${m.playingFrom}', style: InkType.label(Colors.white70))),
+                          InkIconButton(
+                            icon: Icons.lyrics_outlined,
+                            tooltip: 'Lyrics · L',
+                            color: _side == _Side.lyrics ? Colors.white : Colors.white60,
+                            active: _side == _Side.lyrics,
+                            onPressed: () => _toggle(_Side.lyrics),
+                          ),
+                          InkIconButton(
+                            icon: Icons.queue_music_rounded,
+                            tooltip: 'Queue · Q',
+                            color: _side == _Side.queue ? Colors.white : Colors.white60,
+                            active: _side == _Side.queue,
+                            onPressed: () => _toggle(_Side.queue),
+                          ),
+                          InkIconButton(icon: Icons.close_fullscreen_rounded, tooltip: 'Exit full screen · Esc', color: Colors.white, onPressed: () => Navigator.of(context).pop()),
+                        ]),
+                        const SizedBox(height: Gap.lg),
+                        Expanded(
+                          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            Expanded(
+                              child: LayoutBuilder(builder: (context, c) {
+                                final art = (_side == _Side.none ? c.maxHeight * .72 : c.maxWidth * .55).clamp(160.0, 520.0);
+                                return Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .5), blurRadius: 50, offset: const Offset(0, 16))]),
+                                      child: MusicArt(url: t.art, size: art, radius: 10),
+                                    ),
+                                    const SizedBox(height: 28),
+                                    Text(t.title, style: InkType.display(Colors.white, size: 48).copyWith(fontWeight: FontWeight.w800), maxLines: 2, overflow: TextOverflow.ellipsis),
+                                    const SizedBox(height: Gap.sm),
+                                    Text(
+                                      [t.artist, if (t.album != null) t.album].join(' · '),
+                                      style: InkType.heading(Colors.white70, size: 22),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                );
+                              }),
+                            ),
+                            if (_side != _Side.none) ...[
+                              const SizedBox(width: 40),
+                              SizedBox(
+                                width: 460,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: ColoredBox(
+                                    color: Colors.black.withValues(alpha: .35),
+                                    child: _side == _Side.lyrics ? const _Lyrics() : const _Queue(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ]),
+                        ),
+                        const SizedBox(height: 32),
+                        const FullScreenControls(),
+                      ]),
+                    ),
+                  ),
+                ]),
+              );
             },
           ),
         ),
       ),
     );
   }
+}
+
+/// Bars that move with the music while it plays. They follow the beat of the
+/// animation, not the sound itself: mpv doesn't hand the audio to Ink.
+class _Visualizer extends StatefulWidget {
+  const _Visualizer({required this.playing, required this.color});
+  final bool playing;
+  final Color color;
+  @override
+  State<_Visualizer> createState() => _VisualizerState();
+}
+
+class _VisualizerState extends State<_Visualizer> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat();
+  double _level = 0;
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        // Ease in when playing starts, and settle when it pauses.
+        _level += ((widget.playing ? 1.0 : 0.0) - _level) * .06;
+        return CustomPaint(painter: _BarsPainter(t: _c.value, level: _level, color: widget.color), size: Size.infinite);
+      },
+    );
+  }
+}
+
+class _BarsPainter extends CustomPainter {
+  _BarsPainter({required this.t, required this.level, required this.color});
+  final double t, level;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const n = 64;
+    final w = size.width / n;
+    final paint = Paint();
+    for (var i = 0; i < n; i++) {
+      final x = i / n;
+      final a = t * 2 * 3.14159265;
+      final v = (.5 + .5 * math.sin(a * 3 + x * 9)) * .45 + (.5 + .5 * math.sin(a * 7 - x * 23)) * .35 + (.5 + .5 * math.sin(a * 13 + x * 41)) * .2;
+      final shape = math.sin(x * 3.14159265); // taller in the middle
+      final h = size.height * (.08 + .92 * v * shape) * level;
+      paint.color = color.withValues(alpha: .10 + .18 * v * level);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(i * w + w * .18, size.height - h, w * .64, h), const Radius.circular(3)),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BarsPainter old) => old.t != t || old.level != level || old.color != color;
 }
 
 /// The seek bar and buttons in the full-screen player.

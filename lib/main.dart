@@ -4,6 +4,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'core/services.dart';
 import 'downloads/link_handler.dart';
+import 'music/mini_player.dart';
 import 'platform/form_factor.dart';
 import 'theme/ink_theme.dart';
 import 'screens/onboarding_screen.dart';
@@ -86,7 +87,15 @@ class _InkAppState extends State<InkApp> with WindowListener {
         // The welcome screens until you finish them, then Ink itself.
         home: App.settings.onboarded ? const AppShell() : const OnboardingScreen(),
         // While the first-launch setup works in the background, a note at the bottom.
-        builder: (context, child) => Stack(children: [child!, const SetupBanner()]),
+        builder: (context, child) => Stack(children: [
+          child!,
+          const SetupBanner(),
+          // The mini player covers the (shrunk) window; Ink keeps running under it.
+          ValueListenableBuilder(
+            valueListenable: MiniPlayer.active,
+            builder: (context, on, _) => on ? const Positioned.fill(child: MiniPlayerView()) : const SizedBox.shrink(),
+          ),
+        ]),
       ),
     );
   }

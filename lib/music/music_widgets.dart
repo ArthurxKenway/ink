@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +8,7 @@ import '../core/services.dart';
 import '../theme/ink_theme.dart';
 import '../ui/cover.dart' show decodeWidth;
 import '../ui/primitives.dart';
+import 'local_scan.dart' as local;
 import 'music_models.dart';
 
 /// Lets any song row or menu move the Music tab to a page. The Music screen fills these in.
@@ -18,6 +22,50 @@ class MusicNav {
 
   static void openArtist(String name) => artist?.call(name);
   static void openList(TrackList l) => list?.call(l);
+}
+
+/// Whether the keyboard is in a text field (so Space types a space, not play/pause).
+/// The focused node sits inside the field, so this looks up from it.
+bool isTyping() {
+  final focused = FocusManager.instance.primaryFocus?.context;
+  return focused != null && (focused.widget is EditableText || focused.findAncestorWidgetOfExactType<EditableText>() != null);
+}
+
+final Map<String, Color?> _artColors = {};
+
+/// A colour from a cover, for backgrounds: its most vivid colours, kept dark
+/// enough for white text. Null when the cover can't be read.
+Future<Color?> artColor(String url) async {
+  if (_artColors.containsKey(url)) return _artColors[url];
+  final ImageProvider? base = url.isEmpty ? null : (url.startsWith('http') ? NetworkImage(url) : local.localCover(url));
+  if (base == null) return null;
+  final done = Completer<ui.Image?>();
+  final stream = ResizeImage(base, width: 24, height: 24).resolve(ImageConfiguration.empty);
+  late final ImageStreamListener l;
+  l = ImageStreamListener((info, _) {
+    if (!done.isCompleted) done.complete(info.image);
+    stream.removeListener(l);
+  }, onError: (_, _) {
+    if (!done.isCompleted) done.complete(null);
+    stream.removeListener(l);
+  });
+  stream.addListener(l);
+  final img = await done.future.timeout(const Duration(seconds: 6), onTimeout: () => null);
+  final data = await img?.toByteData(format: ui.ImageByteFormat.rawRgba);
+  if (data == null) return _artColors[url] = null;
+  double r = 0, g = 0, b = 0, total = 0;
+  for (var i = 0; i + 3 < data.lengthInBytes; i += 4) {
+    final c = Color.fromARGB(255, data.getUint8(i), data.getUint8(i + 1), data.getUint8(i + 2));
+    final hsv = HSVColor.fromColor(c);
+    final w = hsv.saturation * hsv.value + .03;
+    r += data.getUint8(i) * w;
+    g += data.getUint8(i + 1) * w;
+    b += data.getUint8(i + 2) * w;
+    total += w;
+  }
+  final avg = HSVColor.fromColor(Color.fromARGB(255, (r / total).round(), (g / total).round(), (b / total).round()));
+  final out = avg.withSaturation(avg.saturation.clamp(.3, .85)).withValue(avg.value.clamp(.3, .55)).toColor();
+  return _artColors[url] = out;
 }
 
 /// Cover art, cropped square, with a quiet fallback.
@@ -39,9 +87,15 @@ class MusicArt extends StatelessWidget {
       alignment: Alignment.center,
       child: LayoutBuilder(builder: (_, c) => Icon(icon, color: p.inkFaint, size: (c.maxWidth.isFinite ? c.maxWidth : (size ?? 48)) * .4)),
     );
-    final img = url == null
+    final u = url;
+    final file = u != null && u.isNotEmpty && !u.startsWith('http') ? local.localCover(u) : null;
+    final img = u == null || u.isEmpty
         ? fallback
-        : LayoutBuilder(
+        : file != null
+            ? Image(image: file, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => fallback)
+            : !u.startsWith('http')
+                ? fallback
+                : LayoutBuilder(
             builder: (context, box) => Image.network(
               url!,
               fit: BoxFit.cover,
@@ -655,11 +709,13 @@ Future<void> showTrackMenu(BuildContext context, Offset at, Track t, {TrackList?
       if (t.album != null) _item('album', Icons.album_outlined, 'Go to album'),
       _item('credits', Icons.info_outline_rounded, 'View credits'),
       const PopupMenuDivider(),
-      if (m.isDownloaded(t))
+      if (t.isLocal)
+        _item('folder', Icons.folder_open_rounded, 'Show in folder')
+      else if (m.isDownloaded(t))
         _item('undownload', Icons.remove_circle_outline_rounded, 'Remove download')
       else if (!m.downloading.containsKey(t.id))
         _item('download', Icons.download_rounded, 'Download'),
-      _item('share', Icons.link_rounded, 'Copy song link'),
+      if (!t.isLocal) _item('share', Icons.link_rounded, 'Copy song link'),
     ],
   );
   if (!context.mounted || r == null) return;
@@ -694,6 +750,108 @@ Future<void> showTrackMenu(BuildContext context, Offset at, Track t, {TrackList?
       await m.removeDownloads([t]);
     case 'share':
       await copyLink(context, t.pageUrl);
+    case 'folder':
+      final path = t.path!;
+      final i = path.lastIndexOf(RegExp(r'[\\/]'));
+      await local.revealFolder(i < 0 ? path : path.substring(0, i));
+  }
+}
+
+/// Saves [l] as an .m3u8 playlist or an Ink playlist file.
+Future<void> exportPlaylist(BuildContext context, TrackList l, {required bool json}) async {
+  final name = l.title.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
+  final path = await local.pickSaveFile('$name.${json ? 'json' : 'm3u8'}', [json ? 'json' : 'm3u8']);
+  if (path == null || !context.mounted) return;
+  final ok = await local.writeTextFile(path, App.music.exportPlaylist(l, json: json));
+  if (context.mounted) toast(context, ok ? 'Saved ${l.title}' : 'Couldn’t save the playlist there.');
+}
+
+/// Opens an .m3u/.m3u8 playlist, an Ink playlist (.json) or a list of songs (.txt, .csv).
+Future<TrackList?> importPlaylistFile(BuildContext context) async {
+  final path = await local.pickOpenFile(const ['m3u', 'm3u8', 'json', 'txt', 'csv']);
+  if (path == null || !context.mounted) return null;
+  final text = await local.readTextFile(path);
+  if (!context.mounted) return null;
+  if (text == null) {
+    toast(context, 'Couldn’t read that file.');
+    return null;
+  }
+  toast(context, 'Importing…');
+  try {
+    final pl = await App.music.importPlaylistFile(path, text);
+    if (context.mounted) toast(context, 'Imported ${pl.title} (${songCount(pl.tracks.length)})');
+    return pl;
+  } catch (e) {
+    if (context.mounted) toast(context, '$e');
+    return null;
+  }
+}
+
+/// Paste a list of songs ("Artist - Title" on each line, or a CSV) to make a playlist.
+Future<TrackList?> importSongListDialog(BuildContext context) async {
+  final name = TextEditingController(text: 'Imported playlist');
+  final text = TextEditingController();
+  final go = await showDialog<bool>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: .6),
+    builder: (context) {
+      final p = context.ink;
+      return Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(26, 24, 26, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Import a list of songs', style: InkType.heading(p.ink, size: 22).copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: Gap.sm),
+              Text(
+                'Paste songs from another music app: one on each line, like “Daft Punk - Get Lucky”, or a CSV with track and '
+                'artist columns (as playlist exporters make). Ink finds each one on YouTube Music.',
+                style: InkType.caption(p.inkMuted),
+              ),
+              const SizedBox(height: Gap.lg),
+              InkTextField(controller: name, hint: 'Playlist name'),
+              const SizedBox(height: Gap.md),
+              SizedBox(
+                height: 220,
+                child: TextField(
+                  controller: text,
+                  maxLines: null,
+                  expands: true,
+                  textAlignVertical: TextAlignVertical.top,
+                  style: InkType.code(p.ink),
+                  decoration: InputDecoration(
+                    hintText: 'Daft Punk - Get Lucky\nFleetwood Mac - Dreams\n…',
+                    hintStyle: InkType.code(p.inkFaint),
+                    filled: true,
+                    fillColor: p.raised,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                  ),
+                ),
+              ),
+              const SizedBox(height: Gap.lg),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                InkButton(label: 'Cancel', style: InkButtonStyle.ghost, onPressed: () => Navigator.of(context).pop(false)),
+                const SizedBox(width: Gap.sm),
+                InkButton(label: 'Import', style: InkButtonStyle.primary, onPressed: () => Navigator.of(context).pop(true)),
+              ]),
+            ]),
+          ),
+        ),
+      );
+    },
+  );
+  if (go != true || !context.mounted) return null;
+  toast(context, 'Finding your songs…');
+  try {
+    final (pl, missing) = await App.music.importSongList(name.text.trim(), text.text);
+    if (context.mounted) {
+      toast(context, missing.isEmpty ? 'Imported ${songCount(pl.tracks.length)}' : 'Imported ${songCount(pl.tracks.length)}. Not on YouTube Music: ${missing.length}');
+    }
+    return pl;
+  } catch (e) {
+    if (context.mounted) toast(context, '$e');
+    return null;
   }
 }
 
@@ -714,7 +872,9 @@ Future<void> showListMenu(BuildContext context, Offset at, TrackList l, {VoidCal
       if (l.mine || saved) _item('pin', Icons.push_pin_outlined, l.pinned ? 'Unpin' : 'Pin to the top'),
       if (l.tracks.isNotEmpty && l.id != 'downloads')
         m.isListDownloaded(l) ? _item('undownload', Icons.remove_circle_outline_rounded, 'Remove download') : _item('download', Icons.download_rounded, 'Download'),
-      if (l.kind == TrackListKind.online || l.kind == TrackListKind.album) _item('share', Icons.link_rounded, 'Copy link'),
+      if ((l.kind == TrackListKind.online || l.kind == TrackListKind.album) && l.id.startsWith('http')) _item('share', Icons.link_rounded, 'Copy link'),
+      if (l.tracks.isNotEmpty && local.localMusicSupported) _item('m3u', Icons.file_download_outlined, 'Export as .m3u8'),
+      if (l.tracks.isNotEmpty && local.localMusicSupported) _item('json', Icons.data_object_rounded, 'Export as an Ink playlist (.json)'),
       if (l.mine) const PopupMenuDivider(),
       if (l.mine) _item('delete', Icons.delete_outline_rounded, 'Delete'),
     ],
@@ -739,7 +899,11 @@ Future<void> showListMenu(BuildContext context, Offset at, TrackList l, {VoidCal
     case 'undownload':
       await m.removeDownloads(l.tracks);
     case 'share':
-      await copyLink(context, l.id.startsWith('http') ? l.id : 'https://music.youtube.com/');
+      await copyLink(context, l.id);
+    case 'm3u':
+      await exportPlaylist(context, l, json: false);
+    case 'json':
+      await exportPlaylist(context, l, json: true);
     case 'delete':
       final ok = await confirm(context, title: 'Delete from Your Library?', body: 'This deletes ${l.title}. The songs stay on YouTube Music.', action: 'Delete');
       if (ok) {
@@ -775,7 +939,8 @@ Future<void> showCredits(BuildContext context, Track t) => showDialog<void>(
                 if (t.album != null) row('Album', t.album!),
                 if (t.year != null) row('Released', '${t.year}'),
                 if (t.duration != null) row('Length', formatDuration(t.duration)),
-                row('Source', 'YouTube Music'),
+                row('Source', t.isLocal ? 'A file on this computer' : 'YouTube Music'),
+                if (t.isLocal) row('File', t.path!),
                 Align(alignment: Alignment.centerRight, child: InkButton(label: 'Close', style: InkButtonStyle.ghost, onPressed: () => Navigator.of(context).pop())),
               ]),
             ),

@@ -106,7 +106,7 @@ class YtDlp {
 
   /// Downloads a song's audio (no converting, so no ffmpeg needed) into [dir],
   /// reporting progress from 0 to 1. Returns the file's path.
-  Future<String> download(String id, String dir, {void Function(double progress)? onProgress}) async {
+  Future<String> download(String id, String dir, {void Function(double progress)? onProgress, String? format}) async {
     String? path;
     await for (final line in _lines([
       '--newline',
@@ -118,7 +118,7 @@ class YtDlp {
       'after_move:filepath',
       '--no-quiet',
       '-f',
-      format,
+      format ?? this.format,
       '-o',
       '$dir/%(id)s.%(ext)s',
       'https://music.youtube.com/watch?v=$id',

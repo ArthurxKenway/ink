@@ -1,13 +1,17 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services.dart';
 import '../theme/ink_theme.dart';
 import '../ui/brand.dart' show EnsoSpinner;
 import '../ui/primitives.dart';
+import 'local_scan.dart' as local;
+import 'mini_player.dart';
 import 'music_models.dart';
 import 'music_service.dart';
 import 'music_widgets.dart';
@@ -16,6 +20,7 @@ part 'music_home.dart';
 part 'music_search.dart';
 part 'music_lists.dart';
 part 'music_player_pages.dart';
+part 'music_more.dart';
 
 /// A page inside the Music tab.
 sealed class MusicPage {
@@ -44,6 +49,22 @@ class _SettingsPage extends MusicPage {
 
 class _HistoryPage extends MusicPage {
   const _HistoryPage();
+}
+
+class _ExplorePage extends MusicPage {
+  const _ExplorePage();
+}
+
+class _ReplayPage extends MusicPage {
+  const _ReplayPage();
+}
+
+class _LocalPage extends MusicPage {
+  const _LocalPage();
+}
+
+class _DownloadsPage extends MusicPage {
+  const _DownloadsPage();
 }
 
 /// Liked Songs, Downloaded, Your top songs: lists made from your library.
@@ -89,6 +110,9 @@ class _MusicScreenState extends State<MusicScreen> {
 
   MusicPage get _page => _stack.last;
 
+  /// Panel widths while you drag their edges.
+  double? _leftDrag, _rightDrag;
+
   @override
   void initState() {
     super.initState();
@@ -97,7 +121,7 @@ class _MusicScreenState extends State<MusicScreen> {
     MusicScreen.openLyrics.addListener(_showLyrics);
     MusicNav.artist = (n) => _go(_ArtistPage(n));
     MusicNav.list = _openList;
-    MusicNav.search = _search;
+    MusicNav.search = (q) => _search(q);
     MusicNav.queue = _showQueue;
     MusicNav.lyrics = _showLyrics;
     MusicNav.settings = () => _go(const _SettingsPage());
@@ -139,11 +163,22 @@ class _MusicScreenState extends State<MusicScreen> {
     if (_forward.isNotEmpty) setState(() => _stack.add(_forward.removeLast()));
   }
 
-  void _search(String q) {
+  void _search(String q, {MusicFilter? only}) {
     if (q.trim().isEmpty) return;
     _query.text = q;
+    _queryFocus.unfocus();
     _go(const _SearchPage());
-    m.search(q);
+    m.search(q, only: only ?? MusicFilter.all);
+  }
+
+  Future<void> _importFile() async {
+    final pl = await importPlaylistFile(context);
+    if (pl != null && mounted) _openList(pl);
+  }
+
+  Future<void> _importSongs() async {
+    final pl = await importSongListDialog(context);
+    if (pl != null && mounted) _openList(pl);
   }
 
   Future<void> _openList(TrackList l) async {
@@ -185,7 +220,7 @@ class _MusicScreenState extends State<MusicScreen> {
   /// Keyboard shortcuts while Music is open. Keys typed into a text field are left alone.
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
-    final typing = FocusManager.instance.primaryFocus?.context?.widget is EditableText;
+    final typing = isTyping();
     final k = HardwareKeyboard.instance;
     final ctrl = k.isControlPressed || k.isMetaPressed;
     final key = e.logicalKey;
@@ -194,8 +229,23 @@ class _MusicScreenState extends State<MusicScreen> {
       return true;
     }
 
+    final plain = !typing && !ctrl && !k.isAltPressed && !k.isShiftPressed;
+    void focusSearch() {
+      _go(const _SearchPage());
+      _queryFocus.requestFocus();
+    }
+
     final handled = switch (key) {
       LogicalKeyboardKey.space when !typing && !ctrl => did(m.toggle),
+      LogicalKeyboardKey.keyM when plain => did(m.toggleMute),
+      LogicalKeyboardKey.keyS when plain => did(m.cycleShuffle),
+      LogicalKeyboardKey.keyR when plain => did(m.cycleRepeat),
+      LogicalKeyboardKey.keyQ when plain => did(_showQueue),
+      LogicalKeyboardKey.keyL when plain => did(_showLyrics),
+      LogicalKeyboardKey.keyN when plain => did(() => FullScreenPlayer.open(context)),
+      LogicalKeyboardKey.keyP when plain => did(MiniPlayer.enter),
+      LogicalKeyboardKey.slash when plain => did(focusSearch),
+      LogicalKeyboardKey.keyF when ctrl => did(focusSearch),
       LogicalKeyboardKey.arrowRight when ctrl => did(m.next),
       LogicalKeyboardKey.arrowLeft when ctrl => did(m.previous),
       LogicalKeyboardKey.arrowRight when k.isShiftPressed && !typing => did(() => m.skipBy(const Duration(seconds: 5))),
@@ -204,10 +254,7 @@ class _MusicScreenState extends State<MusicScreen> {
       LogicalKeyboardKey.arrowDown when ctrl => did(() => m.setVolume(m.volume - 10)),
       LogicalKeyboardKey.keyS when ctrl && !typing => did(m.cycleShuffle),
       LogicalKeyboardKey.keyR when ctrl && !typing => did(m.cycleRepeat),
-      LogicalKeyboardKey.keyL when ctrl => did(() {
-          _go(const _SearchPage());
-          _queryFocus.requestFocus();
-        }),
+      LogicalKeyboardKey.keyL when ctrl => did(focusSearch),
       LogicalKeyboardKey.keyB when k.isAltPressed && k.isShiftPressed => did(() {
           final c = m.current;
           if (c != null) m.toggleLike(c);
@@ -256,11 +303,13 @@ class _MusicScreenState extends State<MusicScreen> {
           ]);
         } else {
           final showRight = MusicScreen.nowPlaying.value && width >= 1240 && m.current != null;
+          final left = (_leftDrag ?? m.layout['sidebar'] ?? (width >= 1400 ? 320 : 280)).clamp(220.0, 440.0);
+          final right = (_rightDrag ?? m.layout['panel'] ?? 340).clamp(280.0, 480.0);
           body = Padding(
             padding: const EdgeInsets.all(Gap.sm),
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
-                width: width >= 1400 ? 320 : 280,
+                width: left,
                 child: _Sidebar(
                   page: _page,
                   onHome: () => _go(const _HomePage(), root: true),
@@ -273,13 +322,28 @@ class _MusicScreenState extends State<MusicScreen> {
                   onArtist: (a) => _go(_ArtistPage(a.name)),
                   onNewPlaylist: _newPlaylist,
                   onImport: _importPlaylist,
+                  onImportFile: _importFile,
+                  onImportSongs: _importSongs,
+                  onPage: (pg) => _go(pg, root: true),
                 ),
               ),
-              const SizedBox(width: Gap.sm),
+              _Resizer(
+                onDrag: (dx) => setState(() => _leftDrag = (left + dx).clamp(220.0, 440.0)),
+                onEnd: () {
+                  if (_leftDrag != null) m.setLayout('sidebar', _leftDrag!);
+                  _leftDrag = null;
+                },
+              ),
               Expanded(child: main),
               if (showRight) ...[
-                const SizedBox(width: Gap.sm),
-                const SizedBox(width: 340, child: _NowPlayingPanel()),
+                _Resizer(
+                  onDrag: (dx) => setState(() => _rightDrag = (right - dx).clamp(280.0, 480.0)),
+                  onEnd: () {
+                    if (_rightDrag != null) m.setLayout('panel', _rightDrag!);
+                    _rightDrag = null;
+                  },
+                ),
+                SizedBox(width: right, child: const _NowPlayingPanel()),
               ],
             ]),
           );
@@ -291,7 +355,11 @@ class _MusicScreenState extends State<MusicScreen> {
 
   Widget _body() {
     return switch (_page) {
-      _HomePage() => _Home(onSearch: _search, onSpecial: (w) => _go(_SpecialPage(w)), onHistory: () => _go(const _HistoryPage())),
+      _HomePage() => _Home(onSearch: _search, onSpecial: (w) => _go(w == 'downloads' ? const _DownloadsPage() : _SpecialPage(w)), onHistory: () => _go(const _HistoryPage())),
+      _ExplorePage() => _Explore(onPlaylists: (q) => _search(q, only: MusicFilter.playlists), onSearch: _search),
+      _ReplayPage() => const _Replay(),
+      _LocalPage() => const _LocalMusic(),
+      _DownloadsPage() => const _Downloads(),
       _SearchPage() => _Search(query: _query, onSearch: _search),
       _QueuePage() => const _Queue(),
       _LyricsPage() => const _Lyrics(),
@@ -317,17 +385,19 @@ void _shortcutsHelp(BuildContext context) => showDialog<void>(
         final p = context.ink;
         const keys = [
           ('Play / pause', 'Space'),
-          ('Next song', 'Ctrl + →'),
-          ('Previous song', 'Ctrl + ←'),
+          ('Next / previous song', 'Ctrl + → / ←'),
           ('Forward / back 5 seconds', 'Shift + → / ←'),
           ('Volume up / down', 'Ctrl + ↑ / ↓'),
-          ('Shuffle', 'Ctrl + S'),
-          ('Repeat', 'Ctrl + R'),
-          ('Search', 'Ctrl + L'),
+          ('Mute', 'M'),
+          ('Shuffle (twice for Smart Shuffle)', 'S'),
+          ('Repeat', 'R'),
+          ('Queue', 'Q'),
+          ('Lyrics', 'L'),
+          ('Full screen player', 'N'),
+          ('Mini player', 'P'),
+          ('Search', '/ or Ctrl + F'),
           ('Like the song playing', 'Alt + Shift + B'),
           ('New playlist', 'Alt + Shift + N'),
-          ('Queue', 'Alt + Shift + Q'),
-          ('Lyrics', 'Alt + Shift + L'),
           ('Now Playing panel', 'Alt + Shift + R'),
           ('Back / forward', 'Alt + ← / →'),
           ('These shortcuts', 'Ctrl + /'),
@@ -410,16 +480,24 @@ class _NavBar extends StatelessWidget {
         InkIconButton(icon: Icons.chevron_right_rounded, tooltip: 'Go forward', size: 32, onPressed: canForward ? onForward : null),
         const SizedBox(width: Gap.md),
         Flexible(
-          child: InkSearchField(
-            hint: 'What do you want to play?',
-            controller: query,
+          child: RawAutocomplete<String>(
+            textEditingController: query,
             focusNode: queryFocus,
-            width: 440,
-            autofocus: page is _SearchPage && App.music.results == null,
-            onSubmitted: onSearch,
+            optionsBuilder: (v) => App.music.suggestions(v.text),
+            onSelected: onSearch,
+            fieldViewBuilder: (context, c, f, submit) => InkSearchField(
+              hint: 'What do you want to play?',
+              controller: c,
+              focusNode: f,
+              width: 440,
+              autofocus: page is _SearchPage && App.music.results == null,
+              onSubmitted: onSearch,
+            ),
+            optionsViewBuilder: (context, select, options) => _Suggestions(options: options.toList(), onSelect: select, query: query.text),
           ),
         ),
         const Spacer(),
+        InkIconButton(icon: Icons.picture_in_picture_alt_rounded, tooltip: 'Mini player · P', size: 32, onPressed: MiniPlayer.enter),
         InkIconButton(icon: Icons.keyboard_rounded, tooltip: 'Keyboard shortcuts · Ctrl+/', size: 32, onPressed: () => _shortcutsHelp(context)),
         InkIconButton(icon: Icons.tune_rounded, tooltip: 'Music settings', size: 32, active: page is _SettingsPage, onPressed: () => MusicNav.settings?.call()),
       ]),
@@ -462,9 +540,13 @@ class _Sidebar extends StatefulWidget {
     required this.onArtist,
     required this.onNewPlaylist,
     required this.onImport,
+    required this.onImportFile,
+    required this.onImportSongs,
+    required this.onPage,
   });
   final MusicPage page;
-  final VoidCallback onHome, onSearch, onNewPlaylist, onImport;
+  final VoidCallback onHome, onSearch, onNewPlaylist, onImport, onImportFile, onImportSongs;
+  final ValueChanged<MusicPage> onPage;
   final ValueChanged<String> onSpecial;
   final ValueChanged<TrackList> onList;
   final ValueChanged<Artist> onArtist;
@@ -504,14 +586,28 @@ class _SidebarState extends State<_Sidebar> {
         playing: m.playingFrom == 'Liked Songs',
       ));
     }
-    if ((_filter == null || _filter == _LibFilter.downloaded) && m.downloads.isNotEmpty) {
+    if ((_filter == null || _filter == _LibFilter.downloaded) && (m.downloads.isNotEmpty || m.downloading.isNotEmpty)) {
       items.add(_LibItem(
-        title: 'Downloaded',
-        subtitle: 'Playlist · ${songCount(m.downloads.length)}',
+        title: 'Downloads',
+        subtitle: m.downloading.isNotEmpty ? 'Downloading ${m.downloading.length}…' : 'Playlist · ${songCount(m.downloads.length)}',
         art: const DownloadsArt(radius: 4),
-        onTap: () => widget.onSpecial('downloads'),
+        onTap: () => widget.onPage(const _DownloadsPage()),
         pinned: true,
-        active: page is _SpecialPage && page.which == 'downloads',
+        active: page is _DownloadsPage,
+      ));
+    }
+    if ((_filter == null || _filter == _LibFilter.downloaded) && m.localFolders.isNotEmpty) {
+      items.add(_LibItem(
+        title: 'Local Music',
+        subtitle: 'Your files · ${songCount(m.localSongs.length)}',
+        art: Container(
+          decoration: BoxDecoration(color: context.ink.raised, borderRadius: BorderRadius.circular(4)),
+          child: Icon(Icons.folder_special_rounded, color: context.ink.seal),
+        ),
+        onTap: () => widget.onPage(const _LocalPage()),
+        pinned: true,
+        active: page is _LocalPage,
+        playing: m.playingFrom == 'Local Music',
       ));
     }
     if (showLists) {
@@ -595,6 +691,10 @@ class _SidebarState extends State<_Sidebar> {
           child: Column(children: [
             _NavRow(icon: Icons.home_rounded, label: 'Home', active: page is _HomePage, onTap: widget.onHome),
             _NavRow(icon: Icons.search_rounded, label: 'Search', active: page is _SearchPage, onTap: widget.onSearch),
+            _NavRow(icon: Icons.explore_rounded, label: 'Explore', active: page is _ExplorePage, onTap: () => widget.onPage(const _ExplorePage())),
+            _NavRow(icon: Icons.insights_rounded, label: 'Replay', active: page is _ReplayPage, onTap: () => widget.onPage(const _ReplayPage())),
+            if (App.music.localSupported && App.music.localFolders.isEmpty)
+              _NavRow(icon: Icons.folder_special_rounded, label: 'Local Music', active: page is _LocalPage, onTap: () => widget.onPage(const _LocalPage())),
           ]),
         ),
       ),
@@ -619,13 +719,29 @@ class _SidebarState extends State<_Sidebar> {
                       final r = await showMenu<String>(
                         context: context,
                         position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
-                        items: const [
-                          PopupMenuItem(value: 'new', child: Row(children: [Icon(Icons.queue_music_rounded, size: 18), SizedBox(width: 12), Text('Create a new playlist')])),
-                          PopupMenuItem(value: 'import', child: Row(children: [Icon(Icons.link_rounded, size: 18), SizedBox(width: 12), Text('Import a playlist from a link')])),
+                        items: [
+                          const PopupMenuItem(value: 'new', child: Row(children: [Icon(Icons.queue_music_rounded, size: 18), SizedBox(width: 12), Text('Create a new playlist')])),
+                          const PopupMenuItem(value: 'import', child: Row(children: [Icon(Icons.link_rounded, size: 18), SizedBox(width: 12), Text('Import a playlist from a link')])),
+                          if (local.localMusicSupported)
+                            const PopupMenuItem(value: 'file', child: Row(children: [Icon(Icons.file_open_outlined, size: 18), SizedBox(width: 12), Text('Import a playlist file (.m3u8, .json)')])),
+                          const PopupMenuItem(value: 'songs', child: Row(children: [Icon(Icons.playlist_add_check_rounded, size: 18), SizedBox(width: 12), Text('Import a list of songs')])),
+                          if (App.music.localSupported) ...[
+                            const PopupMenuDivider(),
+                            const PopupMenuItem(value: 'folder', child: Row(children: [Icon(Icons.create_new_folder_outlined, size: 18), SizedBox(width: 12), Text('Add a music folder')])),
+                          ],
                         ],
                       );
                       if (r == 'new') widget.onNewPlaylist();
                       if (r == 'import') widget.onImport();
+                      if (r == 'file') widget.onImportFile();
+                      if (r == 'songs') widget.onImportSongs();
+                      if (r == 'folder') {
+                        final dir = await local.pickMusicFolder();
+                        if (dir != null) {
+                          widget.onPage(const _LocalPage());
+                          await App.music.addLocalFolder(dir);
+                        }
+                      }
                     },
                   ),
                 ),
@@ -846,7 +962,11 @@ class _CompactTabs extends StatelessWidget {
       child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(Gap.lg, Gap.sm, Gap.lg, Gap.sm), children: [
         tab('Home', page is _HomePage, const _HomePage()),
         tab('Search', page is _SearchPage, const _SearchPage()),
+        tab('Explore', page is _ExplorePage, const _ExplorePage()),
         tab('Liked Songs', (page is _SpecialPage && (page as _SpecialPage).which == 'liked'), const _SpecialPage('liked')),
+        tab('Replay', page is _ReplayPage, const _ReplayPage()),
+        if (App.music.localSupported) tab('Local Music', page is _LocalPage, const _LocalPage()),
+        tab('Downloads', page is _DownloadsPage, const _DownloadsPage()),
         tab('Queue', page is _QueuePage, const _QueuePage()),
         tab('Lyrics', page is _LyricsPage, const _LyricsPage()),
         tab('Settings', page is _SettingsPage, const _SettingsPage()),
@@ -902,6 +1022,101 @@ class _Setup extends StatelessWidget {
     };
     return Center(
       child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: Padding(padding: const EdgeInsets.all(Gap.xxl), child: body)),
+    );
+  }
+}
+
+/// The edge between two panels: drag it to make them wider or narrower.
+class _Resizer extends StatefulWidget {
+  const _Resizer({required this.onDrag, required this.onEnd});
+  final ValueChanged<double> onDrag;
+  final VoidCallback onEnd;
+  @override
+  State<_Resizer> createState() => _ResizerState();
+}
+
+class _ResizerState extends State<_Resizer> {
+  bool _hover = false, _dragging = false;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: (_) => setState(() => _dragging = true),
+        onHorizontalDragUpdate: (d) => widget.onDrag(d.delta.dx),
+        onHorizontalDragEnd: (_) {
+          setState(() => _dragging = false);
+          widget.onEnd();
+        },
+        child: SizedBox(
+          width: Gap.sm,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: 2,
+              margin: const EdgeInsets.symmetric(vertical: 40),
+              color: _hover || _dragging ? p.inkFaint : Colors.transparent,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Searches suggested under the search box as you type.
+class _Suggestions extends StatelessWidget {
+  const _Suggestions({required this.options, required this.onSelect, required this.query});
+  final List<String> options;
+  final ValueChanged<String> onSelect;
+  final String query;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    final recent = App.music.recentSearches.toSet();
+    final active = AutocompleteHighlightedOption.of(context);
+    return Align(
+      alignment: Alignment.topLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Material(
+          color: p.raised,
+          elevation: 12,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440, maxHeight: 360),
+            child: ListView(padding: const EdgeInsets.symmetric(vertical: 6), shrinkWrap: true, children: [
+              if (query.trim().isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                  child: Text('Recent searches', style: InkType.caption(p.inkMuted).copyWith(fontWeight: FontWeight.w700)),
+                ),
+              for (final (i, o) in options.indexed)
+                Hover(
+                  onTap: () => onSelect(o),
+                  cursor: SystemMouseCursors.click,
+                  builder: (context, h) => GestureDetector(
+                    onTap: () => onSelect(o),
+                    child: Container(
+                      color: h || i == active ? p.ink.withValues(alpha: .08) : Colors.transparent,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                      child: Row(children: [
+                        Icon(recent.contains(o) ? Icons.history_rounded : Icons.search_rounded, size: 18, color: p.inkMuted),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(o, style: InkType.label(p.ink), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      ]),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }

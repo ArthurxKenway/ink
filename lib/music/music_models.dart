@@ -7,7 +7,11 @@ import 'dart:convert';
 /// A song.
 class Track {
   // ignore: prefer_initializing_formals
-  Track({required this.id, required this.title, this.artist = '', this.album, this.albumId, this.duration, this.year, String? art}) : _art = art;
+  Track({required this.id, required this.title, this.artist = '', this.album, this.albumId, this.duration, this.year, this.trackNo, String? art}) : _art = art;
+
+  /// A song from a file on this computer (Local Music).
+  factory Track.local(String path, {required String title, String artist = '', String? album, Duration? duration, int? year, int? trackNo, String? art}) =>
+      Track(id: 'file:$path', title: title, artist: artist, album: album, duration: duration, year: year, trackNo: trackNo, art: art);
 
   final String id;
   String title;
@@ -18,21 +22,28 @@ class Track {
   String? albumId;
   Duration? duration;
   int? year;
+
+  /// Its place on the album (local files).
+  int? trackNo;
   String? _art;
+
+  /// A file on this computer rather than a song on YouTube.
+  bool get isLocal => id.startsWith('file:');
+  String? get path => isLocal ? id.substring(5) : null;
 
   /// Each artist on its own ("Daft Punk", "Pharrell Williams").
   List<String> get artists => [for (final a in artist.split(', ')) if (a.trim().isNotEmpty) a.trim()];
   String get mainArtist => artists.firstOrNull ?? '';
 
   /// Square-ish cover art: what yt-dlp found, else YouTube's own thumbnail for the video.
-  String get art => _art ?? 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
+  String get art => _art ?? (isLocal ? '' : 'https://i.ytimg.com/vi/$id/hqdefault.jpg');
   set art(String v) => _art = v;
   bool get hasArt => _art != null;
 
   /// Full details (artist, album, length) have been looked up.
   bool get detailed => artist.isNotEmpty && duration != null;
 
-  String get pageUrl => 'https://music.youtube.com/watch?v=$id';
+  String get pageUrl => isLocal ? path! : 'https://music.youtube.com/watch?v=$id';
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -42,6 +53,7 @@ class Track {
         if (albumId != null) 'albumId': albumId,
         if (duration != null) 'duration': duration!.inSeconds,
         if (year != null) 'year': year,
+        if (trackNo != null) 'no': trackNo,
         if (_art != null) 'art': _art,
       };
 
@@ -56,6 +68,7 @@ class Track {
       albumId: j['albumId'] is String ? j['albumId'] : null,
       duration: d is num ? Duration(seconds: d.round()) : null,
       year: j['year'] is int ? j['year'] : null,
+      trackNo: j['no'] is int ? j['no'] : null,
       art: j['art'] is String ? j['art'] : null,
     );
   }
@@ -69,6 +82,7 @@ class Track {
     albumId = other.albumId ?? albumId;
     duration = other.duration ?? duration;
     year = other.year ?? year;
+    trackNo = other.trackNo ?? trackNo;
     if (other.hasArt) art = other.art;
   }
 
@@ -228,21 +242,56 @@ class MusicResults {
   bool get isEmpty => songs.isEmpty && albums.isEmpty && playlists.isEmpty && videos.isEmpty;
 }
 
-/// A line of lyrics; [at] is set for synced lyrics.
-class LyricLine {
-  const LyricLine(this.text, {this.at});
+/// A word of word-synced lyrics.
+class LyricWord {
+  const LyricWord(this.text, this.at);
   final String text;
-  final Duration? at;
+  final Duration at;
 }
 
-/// Lyrics as LRC ("[01:02.50] words") or plain text.
+/// A line of lyrics; [at] is set for synced lyrics, [words] for word-synced ones.
+class LyricLine {
+  const LyricLine(this.text, {this.at, this.words});
+  final String text;
+  final Duration? at;
+  final List<LyricWord>? words;
+}
+
+/// How well lyrics follow the song: by word, by line, or not at all.
+enum LyricTiming { none, lines, words }
+
+LyricTiming lyricTiming(List<LyricLine>? l) {
+  if (l == null || l.isEmpty || l.first.at == null) return LyricTiming.none;
+  return l.any((x) => x.words != null) ? LyricTiming.words : LyricTiming.lines;
+}
+
+final _wordStamp = RegExp(r'<(\d+):(\d+(?:\.\d+)?)>');
+
+Duration _stamp(Match m) => Duration(milliseconds: (int.parse(m.group(1)!) * 60000 + double.parse(m.group(2)!) * 1000).round());
+
+/// Lyrics as LRC ("[01:02.50] words"), LRC with word timings ("<01:02.50>word"), or plain text.
 List<LyricLine> parseLyrics(String text) {
   final timed = RegExp(r'\[(\d+):(\d+(?:\.\d+)?)\]');
   final out = <LyricLine>[];
   var anyTimed = false;
   for (final raw in const LineSplitter().convert(text)) {
     final stamps = timed.allMatches(raw).toList();
-    final words = raw.replaceAll(timed, '').trim();
+    final body = raw.replaceAll(timed, '');
+    final words = body.replaceAll(_wordStamp, '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    List<LyricWord>? wordTimes;
+    final ws = _wordStamp.allMatches(body).toList();
+    if (ws.isNotEmpty) {
+      wordTimes = [];
+      for (var i = 0; i < ws.length; i++) {
+        final end = i + 1 < ws.length ? ws[i + 1].start : body.length;
+        final w = body.substring(ws[i].end, end);
+        if (w.trim().isNotEmpty) wordTimes.add(LyricWord(w, _stamp(ws[i])));
+      }
+      // Words before the first stamp start with the line.
+      final lead = body.substring(0, ws.first.start);
+      if (lead.trim().isNotEmpty && stamps.isNotEmpty) wordTimes.insert(0, LyricWord(lead, _stamp(stamps.first)));
+      if (wordTimes.isEmpty) wordTimes = null;
+    }
     if (stamps.isEmpty) {
       // Tags like [ar: Artist] carry no words to show.
       if (RegExp(r'^\[[a-z]+:.*\]$').hasMatch(raw.trim())) continue;
@@ -251,8 +300,7 @@ List<LyricLine> parseLyrics(String text) {
     }
     anyTimed = true;
     for (final m in stamps) {
-      final ms = (int.parse(m.group(1)!) * 60000 + double.parse(m.group(2)!) * 1000).round();
-      out.add(LyricLine(words, at: Duration(milliseconds: ms)));
+      out.add(LyricLine(words, at: _stamp(m), words: stamps.length == 1 ? wordTimes : null));
     }
   }
   if (anyTimed) {
@@ -266,19 +314,20 @@ List<LyricLine> parseLyrics(String text) {
 }
 
 /// Equalizer bands (Hz) and presets (dB per band).
-const eqBands = [60, 150, 400, 1000, 2400, 15000];
+const eqBands = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const eqPresets = <String, List<double>>{
-  'Flat': [0, 0, 0, 0, 0, 0],
-  'Bass boost': [6, 4, 1, 0, 0, 0],
-  'Bass reducer': [-6, -4, -1, 0, 0, 0],
-  'Treble boost': [0, 0, 0, 1, 4, 6],
-  'Vocal': [-2, -1, 2, 4, 2, 0],
-  'Acoustic': [3, 2, 0, 1, 2, 3],
-  'Electronic': [4, 3, 0, -1, 2, 4],
-  'Hip-hop': [5, 3, 0, 1, -1, 2],
-  'Rock': [4, 2, -1, 0, 2, 4],
-  'Piano': [1, 0, 0, 2, 3, 1],
-  'Late night': [3, 2, 0, -1, -2, -3],
+  'Flat': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  'Bass boost': [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
+  'Bass reducer': [-6, -5, -4, -2, 0, 0, 0, 0, 0, 0],
+  'Treble boost': [0, 0, 0, 0, 0, 1, 2, 4, 5, 6],
+  'Vocal': [-2, -2, -1, 1, 3, 4, 3, 1, 0, -1],
+  'Acoustic': [4, 3, 2, 1, 1, 1, 2, 3, 3, 2],
+  'Electronic': [4, 4, 2, 0, -1, 1, 0, 2, 4, 4],
+  'Hip-hop': [5, 4, 2, 3, -1, -1, 1, -1, 2, 3],
+  'Rock': [5, 4, 2, 0, -1, -1, 1, 3, 4, 4],
+  'Piano': [2, 1, 0, 1, 2, 1, 3, 4, 3, 2],
+  'Small speakers': [-4, -2, 3, 4, 3, 2, 2, 3, 2, 0],
+  'Late night': [3, 3, 2, 1, 0, -1, -2, -2, -3, -3],
 };
 
 /// mpv's audio filter for the equalizer bands (empty when all are flat).
@@ -286,7 +335,7 @@ String eqFilter(List<double> gains) {
   if (gains.every((g) => g == 0)) return '';
   return [
     for (final (i, f) in eqBands.indexed)
-      if (gains[i] != 0) 'lavfi-equalizer=f=$f:width_type=o:width=1.2:g=${gains[i].toStringAsFixed(1)}',
+      if (gains[i] != 0) 'lavfi-equalizer=f=$f:width_type=o:width=1:g=${gains[i].toStringAsFixed(1)}',
   ].join(',');
 }
 
@@ -449,4 +498,166 @@ String formatDuration(Duration? d) {
   final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
   final ss = s.toString().padLeft(2, '0');
   return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$ss' : '$m:$ss';
+}
+
+/// Your listening, for Replay: one entry each time a song plays.
+class PlayEvent {
+  PlayEvent(this.id, this.at, [this.ms = 0]);
+  final String id;
+
+  /// When it started.
+  final DateTime at;
+
+  /// How long you listened.
+  int ms;
+
+  List<Object> toJson() => [id, at.millisecondsSinceEpoch ~/ 1000, ms ~/ 1000];
+  static PlayEvent? fromJson(Object? j) => j is List && j.length == 3 && j[0] is String && j[1] is int && j[2] is int
+      ? PlayEvent(j[0] as String, DateTime.fromMillisecondsSinceEpoch((j[1] as int) * 1000), (j[2] as int) * 1000)
+      : null;
+}
+
+enum ReplayPeriod {
+  week('This week', Duration(days: 7)),
+  month('This month', Duration(days: 30)),
+  year('This year', Duration(days: 365)),
+  all('All time', null);
+
+  const ReplayPeriod(this.label, this.span);
+  final String label;
+  final Duration? span;
+}
+
+/// What you listened to in a period.
+class ReplayStats {
+  ReplayStats(this.period);
+  final ReplayPeriod period;
+  int minutes = 0;
+  int plays = 0;
+  int days = 0;
+
+  /// Days in a row up to today with some listening.
+  int streak = 0;
+
+  /// The hour of the day (0–23) you listen most, or null with no listening.
+  int? peakHour;
+  final List<int> byHour = List.filled(24, 0);
+  final List<(Track, int)> topSongs = [];
+  final List<(Artist, int)> topArtists = [];
+  final List<(String album, String artist, String art, int)> topAlbums = [];
+
+  bool get isEmpty => minutes == 0 && plays == 0;
+}
+
+/// Splits a line of a song list into artist and title ("Artist - Title", or "Title by Artist").
+(String artist, String title)? splitSongLine(String line) {
+  final l = line.trim().replaceFirst(RegExp(r'^\d+[.)]\s+'), '');
+  if (l.isEmpty || l.startsWith('#')) return null;
+  for (final sep in [' - ', ' – ', ' — ', '\t']) {
+    final i = l.indexOf(sep);
+    if (i > 0) return (l.substring(0, i).trim(), l.substring(i + sep.length).trim());
+  }
+  final by = RegExp(r'^(.+?)\s+by\s+(.+)$', caseSensitive: false).firstMatch(l);
+  if (by != null) return (by.group(2)!.trim(), by.group(1)!.trim());
+  return ('', l);
+}
+
+/// Reads CSV (quotes and all) into rows.
+List<List<String>> parseCsv(String text) {
+  final rows = <List<String>>[];
+  var row = <String>[];
+  final cell = StringBuffer();
+  var quoted = false;
+  for (var i = 0; i < text.length; i++) {
+    final c = text[i];
+    if (quoted) {
+      if (c == '"') {
+        if (i + 1 < text.length && text[i + 1] == '"') {
+          cell.write('"');
+          i++;
+        } else {
+          quoted = false;
+        }
+      } else {
+        cell.write(c);
+      }
+    } else if (c == '"') {
+      quoted = true;
+    } else if (c == ',') {
+      row.add(cell.toString());
+      cell.clear();
+    } else if (c == '\n' || c == '\r') {
+      if (c == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++;
+      row.add(cell.toString());
+      cell.clear();
+      if (row.any((x) => x.isNotEmpty)) rows.add(row);
+      row = <String>[];
+    } else {
+      cell.write(c);
+    }
+  }
+  row.add(cell.toString());
+  if (row.any((x) => x.isNotEmpty)) rows.add(row);
+  return rows;
+}
+
+/// Songs listed in a text you paste or a file you open: "Artist - Title" lines, or
+/// a CSV with track and artist columns (as playlist exporters write them).
+List<(String artist, String title)> readSongList(String text) {
+  final rows = parseCsv(text);
+  if (rows.length > 1) {
+    final head = [for (final h in rows.first) h.toLowerCase().trim()];
+    final ti = head.indexWhere((h) => h == 'track name' || h == 'title' || h == 'name' || h == 'song' || h == 'track');
+    final ai = head.indexWhere((h) => h.startsWith('artist'));
+    if (ti >= 0) {
+      return [
+        for (final r in rows.skip(1))
+          if (ti < r.length && r[ti].trim().isNotEmpty) (ai >= 0 && ai < r.length ? r[ai].split(RegExp(r'[;,]')).first.trim() : '', r[ti].trim()),
+      ];
+    }
+  }
+  return [for (final l in const LineSplitter().convert(text)) ?splitSongLine(l)];
+}
+
+/// A playlist as an .m3u8 file: each song's length, name and where it plays from.
+String toM3u(TrackList l) {
+  final b = StringBuffer('#EXTM3U\n#PLAYLIST:${l.title}\n');
+  for (final t in l.tracks) {
+    b.writeln('#EXTINF:${t.duration?.inSeconds ?? -1},${t.artist.isEmpty ? t.title : '${t.artist} - ${t.title}'}');
+    b.writeln(t.pageUrl);
+  }
+  return b.toString();
+}
+
+/// The songs in an .m3u/.m3u8 file: YouTube links and files on this computer.
+(String? title, List<Track>) fromM3u(String text) {
+  String? title;
+  final out = <Track>[];
+  String? info;
+  for (final raw in const LineSplitter().convert(text)) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    if (line.startsWith('#PLAYLIST:')) {
+      title = line.substring(10).trim();
+    } else if (line.startsWith('#EXTINF:')) {
+      info = line.substring(8);
+    } else if (!line.startsWith('#')) {
+      final comma = info?.indexOf(',') ?? -1;
+      final secs = comma > 0 ? int.tryParse(info!.substring(0, comma).trim()) : null;
+      final name = comma >= 0 ? info!.substring(comma + 1).trim() : '';
+      final split = name.isEmpty ? null : splitSongLine(name);
+      final u = Uri.tryParse(line);
+      final v = u?.queryParameters['v'] ?? (u?.host == 'youtu.be' ? u!.pathSegments.firstOrNull : null);
+      final d = secs != null && secs > 0 ? Duration(seconds: secs) : null;
+      if (v != null && v.length == 11) {
+        out.add(Track(id: v, title: split?.$2 ?? v, artist: split?.$1 ?? '', duration: d));
+      } else if (u == null || !u.hasScheme || u.scheme == 'file' || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(line)) {
+        final path = u?.scheme == 'file' ? u!.toFilePath() : line;
+        final file = path.split(RegExp(r'[\\/]')).last;
+        out.add(Track.local(path, title: split?.$2 ?? file.replaceFirst(RegExp(r'\.[^.]+$'), ''), artist: split?.$1 ?? '', duration: d));
+      }
+      info = null;
+    }
+  }
+  return (title, out);
 }

@@ -123,6 +123,8 @@ class _FakeAudio implements AudioOut {
 
   void finish() => _done.add(null);
   void at(Duration d) => _pos.add(d);
+  void len(Duration d) => _dur.add(d);
+  bool stopped = false;
 
   @override
   Future<void> open(String url, Map<String, String> headers) async {
@@ -135,7 +137,10 @@ class _FakeAudio implements AudioOut {
   @override
   Future<void> pause() async => _playing.add(false);
   @override
-  Future<void> stop() async => _playing.add(false);
+  Future<void> stop() async {
+    stopped = true;
+    _playing.add(false);
+  }
   @override
   Future<void> seek(Duration to) async => _pos.add(to);
   @override
@@ -143,6 +148,14 @@ class _FakeAudio implements AudioOut {
   String filters = '';
   @override
   Future<void> setFilters(String af) async => filters = af;
+  double speed = 1;
+  String device = 'auto';
+  @override
+  Future<void> setSpeed(double v) async => speed = v;
+  @override
+  Future<List<(String, String)>> devices() async => const [('auto', 'System default'), ('wasapi/speakers', 'Speakers')];
+  @override
+  Future<void> setDevice(String id) async => device = id;
   @override
   Stream<Duration> get position => _pos.stream;
   @override
@@ -398,9 +411,9 @@ void main() {
       m.setEq(on: true, preset: 'Bass boost');
       m.setNormalize(true);
       await m.playTrack(Track(id: 'aaaaaaaaaaa', title: 'A'));
-      expect(audio.filters, contains('lavfi-equalizer=f=60:width_type=o:width=1.2:g=6.0'));
+      expect(audio.filters, contains('lavfi-equalizer=f=31:width_type=o:width=1:g=6.0'));
       expect(audio.filters, endsWith('lavfi-loudnorm=I=-14:TP=-1.5:LRA=11'));
-      m.setEq(gains: [1, 0, 0, 0, 0, 0]);
+      m.setEq(gains: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
       expect(m.eqPreset, 'Custom');
       m.setEq(on: false);
       m.setNormalize(false);
@@ -508,6 +521,237 @@ void main() {
       expect(info.popular.every((t) => t.artist.isEmpty || t.artists.contains('Daft Punk')), isTrue);
       expect(info.albums, isNotEmpty);
       expect(identical(m.artist('daft punk'), info), isTrue);
+    });
+  });
+
+  group('Local Music, Replay, crossfade and the rest', () {
+    late _MemKv kv;
+    late _FakeHost host;
+    late List<_FakeAudio> players;
+    late MusicService m;
+    final files = <String>{};
+    var scanned = <String>[];
+    var changed = <Map<String, Object?>>[];
+    Map<String, int>? knownAtScan;
+    final lyricsBodies = <String, String>{};
+
+    MusicService make() => MusicService(
+          Store(kv),
+          YtDlp(host),
+          audio: () {
+            final a = _FakeAudio();
+            players.add(a);
+            return a;
+          },
+          io: MusicIo(
+            folder: () async => 'C:/music',
+            exists: (p) async => files.contains(p),
+            delete: (p) async => files.remove(p),
+            fetch: (u) async => lyricsBodies[u.host],
+            scan: (folders, covers, known) async {
+              knownAtScan = known;
+              return (all: [...scanned], changed: [...changed]);
+            },
+          ),
+        );
+
+    Map<String, Object?> file(String path, String title, {String artist = 'Band', String? album, int? no, int secs = 200, int mtime = 1}) =>
+        {'path': path, 'mtime': mtime, 'title': title, 'artist': artist, 'album': album, 'trackNo': no, 'duration': secs * 1000, 'art': null, 'year': 2020};
+
+    setUp(() async {
+      kv = _MemKv();
+      host = _FakeHost();
+      players = [];
+      files.clear();
+      lyricsBodies.clear();
+      scanned = [];
+      changed = [];
+      m = make();
+      await m.open();
+    });
+
+    test('folders of music files become songs, albums and artists, and play from the file', () async {
+      scanned = ['D:/Music/A/2.mp3', 'D:/Music/A/1.mp3', 'D:/Music/voice.m4a'];
+      changed = [
+        file('D:/Music/A/2.mp3', 'Second', album: 'Album A', no: 2),
+        file('D:/Music/A/1.mp3', 'First', album: 'Album A', no: 1),
+        file('D:/Music/voice.m4a', 'Voice note', artist: '', secs: 12),
+      ];
+      expect(await m.addLocalFolder('D:/Music'), isTrue);
+      expect(await m.addLocalFolder('D:/Music'), isFalse, reason: 'already there');
+      expect(m.localTracks.length, 3);
+      expect(m.localSongs.map((t) => t.title), ['First', 'Second'], reason: 'the short recording is hidden');
+      m.setHideShortLocal(false);
+      expect(m.localSongs.length, 3);
+      final album = m.localAlbums.single;
+      expect(album.title, 'Album A');
+      expect(album.tracks.map((t) => t.trackNo), [1, 2]);
+      expect(m.localArtists.single.$1.name, 'Band');
+
+      files.add('D:/Music/A/1.mp3');
+      final first = m.localTracks.firstWhere((t) => t.title == 'First');
+      expect(first.isLocal, isTrue);
+      expect(m.isDownloaded(first), isTrue, reason: 'a file plays without a connection');
+      final runs = host.runs.length;
+      await m.playTrack(first);
+      expect(players.single.opened.single, 'D:/Music/A/1.mp3');
+      expect(host.runs.length, runs, reason: 'nothing to look up for a file');
+
+      // A file that's gone is dropped; unchanged files aren't read again.
+      scanned = ['D:/Music/A/1.mp3', 'D:/Music/voice.m4a'];
+      changed = [];
+      await m.rescanLocal();
+      expect(m.localTracks.map((t) => t.title), containsAll(['First', 'Voice note']));
+      expect(m.localTracks.length, 2);
+      expect(knownAtScan!['D:/Music/A/1.mp3'], 1);
+
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final again = make();
+      await again.open();
+      expect(again.localFolders, ['D:/Music']);
+      expect(again.localTracks.length, 2);
+    });
+
+    test('Replay counts minutes, plays, streaks and the hour; skips teach mixes', () async {
+      final a = Track(id: 'aaaaaaaaaaa', title: 'A', artist: 'Band', album: 'LP');
+      final b = Track(id: 'bbbbbbbbbbb', title: 'B', artist: 'Other');
+      await m.playList([a, b, a, b, a]);
+      final p = players.single;
+      for (var s = 1; s <= 130; s++) {
+        p.at(Duration(seconds: s));
+      }
+      await settle();
+      await m.next(); // B
+      p.at(const Duration(seconds: 1));
+      p.at(const Duration(seconds: 2));
+      await settle();
+      await m.next(); // skipped B early
+      final r = m.replay(ReplayPeriod.week);
+      expect(r.minutes, 2);
+      expect(r.plays, 1);
+      expect(r.streak, 1);
+      expect(r.days, 1);
+      expect(r.peakHour, DateTime.now().hour);
+      expect(r.topSongs.first.$1.id, a.id);
+      // Looking the song up filled in its real artist and album.
+      expect(r.topArtists.first.$1.name, m.known(a.id)!.mainArtist);
+      expect(r.topAlbums.first.$1, m.known(a.id)!.album);
+      expect(m.skippedOften(m.known(b.id)!), isFalse, reason: 'one skip is not a habit');
+      await m.next(); // A
+      await m.next(); // B again
+      p.at(const Duration(seconds: 1));
+      p.at(const Duration(seconds: 2));
+      await settle();
+      await m.next();
+      expect(m.skippedOften(m.known(b.id)!), isTrue);
+      expect(m.replay(ReplayPeriod.all, now: DateTime.now().add(const Duration(days: 3))).streak, 0, reason: 'the streak ended');
+    });
+
+    test('crossfade starts the next song on a second player and fades between them', () async {
+      final songs = [Track(id: 'aaaaaaaaaaa', title: 'A'), Track(id: 'bbbbbbbbbbb', title: 'B')];
+      m.setCrossfade(1);
+      await m.playList(songs);
+      final first = players.single;
+      first.len(const Duration(seconds: 60));
+      first.at(const Duration(seconds: 58));
+      await settle();
+      expect(m.current!.id, songs[0].id);
+      first.at(const Duration(seconds: 59, milliseconds: 100));
+      await Future<void>.delayed(const Duration(milliseconds: 1400));
+      expect(players.length, 2);
+      expect(m.current!.id, songs[1].id);
+      expect(players[1].opened, isNotEmpty);
+      expect(players[1].volume, m.volume);
+      expect(first.stopped, isTrue);
+      // The first player's end no longer moves the queue on.
+      first.finish();
+      await settle();
+      expect(m.current!.id, songs[1].id);
+    });
+
+    test('mute, speed and the sound output go to the player', () async {
+      await m.playTrack(Track(id: 'aaaaaaaaaaa', title: 'A'));
+      final p = players.single;
+      m.toggleMute();
+      expect(p.volume, 0);
+      m.toggleMute();
+      expect(p.volume, m.volume);
+      m.setSpeed(1.25);
+      expect(p.speed, 1.25);
+      expect(await m.outputDevices(), hasLength(2));
+      m.setOutputDevice('wasapi/speakers');
+      expect(p.device, 'wasapi/speakers');
+      m.setSkipSilence(true);
+      expect(p.filters, startsWith('lavfi-silenceremove'));
+    });
+
+    test('lyrics: the best timing wins across sources, word by word, with an offset per song', () async {
+      final l = parseLyrics('[00:01.00]<00:01.00>Hello <00:01.50>there\n[00:03.00]Plain line');
+      expect(l.first.words!.map((w) => w.text.trim()), ['Hello', 'there']);
+      expect(l.first.words![1].at, const Duration(milliseconds: 1500));
+      expect(l[1].words, isNull);
+      expect(lyricTiming(l), LyricTiming.words);
+
+      lyricsBodies['plain.example'] = 'Just words';
+      lyricsBodies['lines.example'] = '[00:01.00]Timed';
+      lyricsBodies['words.example'] = '[00:01.00]<00:01.00>Word <00:01.40>timed';
+      m.setLyricsSource('https://plain.example/?t={title}\nhttps://words.example/?t={title}\nhttps://lines.example/?t={title}');
+      final t = Track(id: 'aaaaaaaaaaa', title: 'Song', artist: 'Band');
+      final got = await m.lyrics(t);
+      expect(lyricTiming(got), LyricTiming.words);
+      expect(m.lyricsFrom[t.id], 'words.example');
+      m.nudgeLyrics(t, 500);
+      m.nudgeLyrics(t, 500);
+      expect(m.lyricsOffset(t), const Duration(seconds: 1));
+      m.nudgeLyrics(t, 0);
+      expect(m.lyricsOffset(t), Duration.zero);
+    });
+
+    test('playlists go out as .m3u8 or JSON and come back in, with files and links', () async {
+      final pl = m.createPlaylist('Road trip', tracks: [
+        Track(id: 'aaaaaaaaaaa', title: 'One', artist: 'Band', duration: const Duration(seconds: 200)),
+        Track.local('C:\\Music\\two.mp3', title: 'Two', artist: 'Local band'),
+      ]);
+      final m3u = m.exportPlaylist(pl, json: false);
+      expect(m3u, contains('#EXTINF:200,Band - One'));
+      expect(m3u, contains('https://music.youtube.com/watch?v=aaaaaaaaaaa'));
+      expect(m3u, contains('C:\\Music\\two.mp3'));
+      final (title, tracks) = fromM3u(m3u);
+      expect(title, 'Road trip');
+      expect(tracks.map((t) => t.id), ['aaaaaaaaaaa', 'file:C:\\Music\\two.mp3']);
+      expect(tracks.first.artist, 'Band');
+
+      final back = await m.importPlaylistFile('C:/x/Road trip.m3u8', m3u);
+      expect(back.tracks.length, 2);
+      final json = await m.importPlaylistFile('road.json', m.exportPlaylist(pl, json: true));
+      expect(json.title, 'Road trip');
+      expect(json.tracks.last.isLocal, isTrue);
+    });
+
+    test('a pasted song list or a CSV export becomes a playlist', () async {
+      expect(readSongList('Daft Punk - Get Lucky\n2. Fleetwood Mac – Dreams\nHoloceneby\n'), [
+        ('Daft Punk', 'Get Lucky'),
+        ('Fleetwood Mac', 'Dreams'),
+        ('', 'Holoceneby'),
+      ]);
+      const csv = 'Track URI,Track Name,Artist Name(s),Album Name\n'
+          'spotify:track:1,"Get Lucky (feat. Pharrell Williams, Nile Rodgers)","Daft Punk, Pharrell Williams",Random Access Memories\n'
+          'spotify:track:2,Dreams,Fleetwood Mac,Rumours\n';
+      expect(readSongList(csv), [('Daft Punk', 'Get Lucky (feat. Pharrell Williams, Nile Rodgers)'), ('Fleetwood Mac', 'Dreams')]);
+      final (pl, missing) = await m.importSongList('From elsewhere', csv);
+      expect(pl.tracks.length, 2);
+      expect(missing, isEmpty);
+      expect(m.importing, isNull);
+      await expectLater(m.importSongList('x', '\n\n'), throwsA(isA<Exception>()));
+    });
+
+    test('search suggestions come from what you searched and know', () async {
+      await m.search('daft punk');
+      await settle();
+      m.toggleFollow(Artist('Fleetwood Mac'));
+      expect(m.suggestions('daf'), contains('daft punk'));
+      expect(m.suggestions('fleet'), contains('Fleetwood Mac'));
+      expect(m.suggestions(''), ['daft punk']);
     });
   });
 }

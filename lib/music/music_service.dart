@@ -8,6 +8,7 @@ import '../addons/engine/engine_process_io.dart' if (dart.library.js_interop) '.
 import '../core/models.dart' show InkException;
 import '../core/store.dart';
 import 'audio_out.dart';
+import 'local_scan.dart' as local;
 import 'music_models.dart';
 import 'yt_dlp.dart';
 
@@ -17,7 +18,7 @@ enum MusicRepeat { off, all, one }
 
 /// Where downloaded songs go, and reading lyrics from the web. Tests pass fakes.
 class MusicIo {
-  const MusicIo({this.folder, this.exists, this.delete, this.fetch});
+  const MusicIo({this.folder, this.exists, this.delete, this.fetch, this.scan});
   final Future<String> Function()? folder;
   final Future<bool> Function(String path)? exists;
   final Future<void> Function(String path)? delete;
@@ -25,7 +26,12 @@ class MusicIo {
   /// GETs a URL and returns its body, or null when it isn't found.
   final Future<String?> Function(Uri url)? fetch;
 
+  /// Looks through folders for music files (see [local.scanMusicFolders]).
+  final Future<({List<String> all, List<Map<String, Object?>> changed})> Function(List<String> folders, String coverDir, Map<String, int> known)? scan;
+
   Future<String> musicFolder() => folder?.call() ?? files.dataFolder('music');
+  Future<({List<String> all, List<Map<String, Object?>> changed})> scanFolders(List<String> folders, String coverDir, Map<String, int> known) =>
+      scan?.call(folders, coverDir, known) ?? local.scanMusicFolders(folders, coverDir, known);
   Future<bool> fileExists(String path) => exists?.call(path) ?? files.fileExists(path);
   Future<void> deleteFile(String path) => delete?.call(path) ?? files.deleteQuietly(path);
 }
@@ -154,16 +160,106 @@ class MusicService extends ChangeNotifier {
   void setLyricsSource(String s) {
     lyricsSource = s.trim();
     _lyrics.clear();
+    lyricsFrom.clear();
     _changed();
   }
 
-  /// mpv's audio filters for the equalizer and volume normalising.
+  /// Seconds songs overlap as one ends and the next begins (0: off, up to 12).
+  int crossfade = 0;
+
+  /// Playback speed; the pitch stays the same.
+  double speed = 1;
+
+  /// Cuts silence at the start and end of songs (and long gaps in them).
+  bool skipSilence = false;
+
+  /// The sound output, by mpv's name for it ("auto" is the system's default).
+  String outputDevice = 'auto';
+  AudioQuality downloadQuality = AudioQuality.high;
+
+  /// Where downloads go; empty for Ink's own folder.
+  String downloadDir = '';
+
+  /// How far each song's lyrics are moved (ms; positive shows them later).
+  final Map<String, int> lyricsOffsets = {};
+
+  /// Panel widths and the like, kept between launches.
+  final Map<String, double> layout = {};
+
+  void setCrossfade(int seconds) {
+    crossfade = seconds.clamp(0, 12);
+    _changed();
+  }
+
+  void setSpeed(double v) {
+    speed = (v.clamp(.5, 2.0) * 100).round() / 100;
+    for (final a in [_audioOut, _spare]) {
+      unawaited(a?.setSpeed(speed));
+    }
+    _changed();
+  }
+
+  void setSkipSilence(bool on) {
+    skipSilence = on;
+    _applyFilters();
+    _changed();
+  }
+
+  /// The sound outputs this computer has: (id, name).
+  Future<List<(String, String)>> outputDevices() => _audio.devices();
+
+  void setOutputDevice(String id) {
+    outputDevice = id;
+    for (final a in [_audioOut, _spare]) {
+      unawaited(a?.setDevice(id));
+    }
+    _changed();
+  }
+
+  void setDownloadQuality(AudioQuality q) {
+    downloadQuality = q;
+    _changed();
+  }
+
+  void setDownloadDir(String dir) {
+    downloadDir = dir.trim();
+    _changed();
+  }
+
+  /// Where downloads go now.
+  Future<String> downloadFolder() async => downloadDir.isNotEmpty ? downloadDir : await io.musicFolder();
+
+  Duration lyricsOffset(Track t) => Duration(milliseconds: lyricsOffsets[t.id] ?? 0);
+
+  /// Moves [t]'s lyrics [ms] later (or earlier, if negative); 0 puts them back.
+  void nudgeLyrics(Track t, int ms) {
+    final v = ms == 0 ? 0 : (lyricsOffsets[t.id] ?? 0) + ms;
+    if (v == 0) {
+      lyricsOffsets.remove(t.id);
+    } else {
+      lyricsOffsets[t.id] = v;
+    }
+    _changed();
+  }
+
+  void setLayout(String key, double value) {
+    layout[key] = value;
+    _changed();
+  }
+
+  /// mpv's audio filters for the equalizer, volume normalising and skipping silence.
   String get audioFilters => [
+        if (skipSilence)
+          'lavfi-silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.1:stop_periods=-1:stop_duration=2:stop_threshold=-50dB',
         if (eqOn) eqFilter(eqGains),
         if (normalize) 'lavfi-loudnorm=I=-14:TP=-1.5:LRA=11',
       ].where((f) => f.isNotEmpty).join(',');
 
-  void _applyFilters() => unawaited(_audioOut?.setFilters(audioFilters));
+  void _applyFilters() {
+    for (final a in [_audioOut, _spare]) {
+      unawaited(a?.setFilters(audioFilters));
+    }
+  }
 
   // ------------------------------------------------------------------ library
 
@@ -281,8 +377,18 @@ class MusicService extends ChangeNotifier {
 
   void setVolume(double v) {
     volume = v.clamp(0, 100).toDouble();
-    unawaited(_audioOut?.setVolume(volume));
+    if (volume > 0) muted = false;
+    unawaited(_audioOut?.setVolume(_outVolume));
     _changed();
+  }
+
+  bool muted = false;
+  double get _outVolume => muted ? 0 : volume;
+
+  void toggleMute() {
+    muted = !muted;
+    unawaited(_audioOut?.setVolume(_outVolume));
+    notifyListeners();
   }
 
   void setAutoplay(bool on) {
@@ -342,7 +448,46 @@ class MusicService extends ChangeNotifier {
     }
     if (j['eqPreset'] is String) eqPreset = j['eqPreset'];
     if (j['lyrics'] is String) lyricsSource = j['lyrics'];
-    for (final t in [...liked, ...recent, for (final l in [...playlists, ...savedAlbums]) ...l.tracks]) {
+    if (j['crossfade'] is int) crossfade = (j['crossfade'] as int).clamp(0, 12);
+    if (j['speed'] is num) speed = (j['speed'] as num).toDouble().clamp(.5, 2.0);
+    skipSilence = j['skipSilence'] == true;
+    if (j['device'] is String) outputDevice = j['device'];
+    downloadQuality = AudioQuality.values.asNameMap()[j['dlQuality']] ?? AudioQuality.high;
+    if (j['dlDir'] is String) downloadDir = j['dlDir'];
+    if (j['lyricsOffsets'] is Map) {
+      for (final e in (j['lyricsOffsets'] as Map).entries) {
+        if (e.value is int) lyricsOffsets['${e.key}'] = e.value;
+      }
+    }
+    if (j['layout'] is Map) {
+      for (final e in (j['layout'] as Map).entries) {
+        if (e.value is num) layout['${e.key}'] = (e.value as num).toDouble();
+      }
+    }
+    final loc = j['local'];
+    if (loc is Map) {
+      localFolders.addAll([for (final f in (loc['folders'] is List ? loc['folders'] as List : const [])) if (f is String) f]);
+      hideShortLocal = loc['hideShort'] != false;
+      for (final t in (loc['tracks'] is List ? loc['tracks'] as List : const [])) {
+        final track = Track.fromJson(t);
+        if (track == null || !track.isLocal) continue;
+        localTracks.add(track);
+        if (t is Map && t['m'] is int) _localMtimes[track.path!] = t['m'];
+      }
+    }
+    if (j['logTracks'] is Map) {
+      for (final t in (j['logTracks'] as Map).values) {
+        final track = Track.fromJson(t);
+        if (track != null) _known.putIfAbsent(track.id, () => track);
+      }
+    }
+    if (j['log'] is List) _log.addAll([for (final e in j['log'] as List) ?PlayEvent.fromJson(e)]);
+    if (j['skips'] is Map) {
+      for (final e in (j['skips'] as Map).entries) {
+        if (e.value is int) _skips['${e.key}'] = e.value;
+      }
+    }
+    for (final t in [...liked, ...recent, ...localTracks, for (final l in [...playlists, ...savedAlbums]) ...l.tracks]) {
       _known.putIfAbsent(t.id, () => t);
     }
   }
@@ -368,6 +513,25 @@ class MusicService extends ChangeNotifier {
         'eq': eqGains,
         'eqPreset': eqPreset,
         if (lyricsSource.isNotEmpty) 'lyrics': lyricsSource,
+        'crossfade': crossfade,
+        'speed': speed,
+        'skipSilence': skipSilence,
+        'device': outputDevice,
+        'dlQuality': downloadQuality.name,
+        if (downloadDir.isNotEmpty) 'dlDir': downloadDir,
+        if (lyricsOffsets.isNotEmpty) 'lyricsOffsets': lyricsOffsets,
+        if (layout.isNotEmpty) 'layout': layout,
+        'local': {
+          'folders': localFolders,
+          'hideShort': hideShortLocal,
+          'tracks': [for (final t in localTracks) {...t.toJson(), 'm': ?_localMtimes[t.path]}],
+        },
+        'log': [for (final e in _log.skip(max(0, _log.length - _logMax))) e.toJson()],
+        'logTracks': {
+          for (final id in {for (final e in _log.skip(max(0, _log.length - _logMax))) e.id})
+            if (_known[id] != null) id: _known[id]!.toJson(),
+        },
+        'skips': Map.fromEntries((_skips.entries.toList()..sort((a, b) => b.value - a.value)).take(500)),
         if (_lastYtUpdate != null) 'ytUpdated': _lastYtUpdate!.toIso8601String(),
       });
 
@@ -398,6 +562,324 @@ class MusicService extends ChangeNotifier {
     final names = count.keys.toList()..sort((a, b) => count[b]! - count[a]!);
     return [for (final n in names.take(20)) Artist(n, art: art[n])];
   }
+
+  // ------------------------------------------------------------------ Replay (your listening)
+
+  static const _logMax = 10000;
+  final List<PlayEvent> _log = [];
+  PlayEvent? _now;
+  Duration _lastPos = Duration.zero;
+
+  /// How often each song was skipped in its first 30 seconds.
+  final Map<String, int> _skips = {};
+
+  /// You skip this song more than you listen to it, so mixes and autoplay leave it out.
+  bool skippedOften(Track t) {
+    final s = _skips[t.id] ?? 0;
+    return s >= 2 && s > plays(t);
+  }
+
+  void _startListen(Track t) {
+    _endListen();
+    _log.add(_now = PlayEvent(t.id, DateTime.now()));
+    _lastPos = Duration.zero;
+  }
+
+  void _endListen({bool skipped = false}) {
+    final n = _now;
+    if (n == null) return;
+    _now = null;
+    if (skipped && n.ms < 30000) _skips[n.id] = (_skips[n.id] ?? 0) + 1;
+    if (n.ms < 1000) _log.remove(n);
+    if (_log.length > _logMax + 500) _log.removeRange(0, _log.length - _logMax);
+    _save();
+  }
+
+  void _listenTick(Duration p) {
+    final n = _now;
+    final d = p - _lastPos;
+    _lastPos = p;
+    if (n != null && playing && d > Duration.zero && d < const Duration(seconds: 3)) n.ms += (d.inMilliseconds / speed).round();
+  }
+
+  static int _day(DateTime t) => DateTime.utc(t.year, t.month, t.day).millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+
+  /// Minutes, plays, top songs, artists and albums, your streak and the hour you listen most.
+  ReplayStats replay(ReplayPeriod period, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final from = period.span == null ? null : n.subtract(period.span!);
+    final r = ReplayStats(period);
+    final songMs = <String, int>{}, songPlays = <String, int>{}, artistMs = <String, int>{};
+    final albumMs = <String, int>{};
+    final albumInfo = <String, (String, String, String)>{};
+    final artistArt = <String, String>{};
+    final hourMs = List.filled(24, 0);
+    final days = <int>{};
+    var total = 0;
+    for (final e in _log) {
+      if (from != null && e.at.isBefore(from)) continue;
+      if (e.at.isAfter(n)) continue;
+      total += e.ms;
+      final played = e.ms >= 30000;
+      if (played) r.plays++;
+      songMs[e.id] = (songMs[e.id] ?? 0) + e.ms;
+      if (played) songPlays[e.id] = (songPlays[e.id] ?? 0) + 1;
+      hourMs[e.at.hour] += e.ms;
+      days.add(_day(e.at));
+      final t = _known[e.id];
+      if (t == null) continue;
+      for (final a in t.artists) {
+        artistMs[a] = (artistMs[a] ?? 0) + e.ms;
+        artistArt.putIfAbsent(a, () => t.art);
+      }
+      final album = t.album;
+      if (album != null && album.isNotEmpty) {
+        final k = '${album.toLowerCase()}|${t.mainArtist.toLowerCase()}';
+        albumMs[k] = (albumMs[k] ?? 0) + e.ms;
+        albumInfo.putIfAbsent(k, () => (album, t.mainArtist, t.art));
+      }
+    }
+    r.minutes = total ~/ 60000;
+    r.days = days.length;
+    for (var h = 0; h < 24; h++) {
+      r.byHour[h] = hourMs[h] ~/ 60000;
+    }
+    if (total > 0) {
+      var best = 0;
+      for (var h = 1; h < 24; h++) {
+        if (hourMs[h] > hourMs[best]) best = h;
+      }
+      r.peakHour = best;
+    }
+    // The streak counts days in a row to today (or to yesterday, before you've listened today).
+    final all = {for (final e in _log) if (e.ms >= 30000) _day(e.at)};
+    var d = _day(n);
+    if (!all.contains(d)) d--;
+    while (all.contains(d)) {
+      r.streak++;
+      d--;
+    }
+    final songs = songMs.keys.where((id) => _known[id] != null).toList()..sort((a, b) => songMs[b]! - songMs[a]!);
+    r.topSongs.addAll([for (final id in songs.take(10)) (_known[id]!, songPlays[id] ?? 0)]);
+    final artists = artistMs.keys.toList()..sort((a, b) => artistMs[b]! - artistMs[a]!);
+    r.topArtists.addAll([for (final a in artists.take(10)) (Artist(a, art: artistArt[a]), artistMs[a]! ~/ 60000)]);
+    final albums = albumMs.keys.toList()..sort((a, b) => albumMs[b]! - albumMs[a]!);
+    r.topAlbums.addAll([
+      for (final k in albums.take(10)) (albumInfo[k]!.$1, albumInfo[k]!.$2, albumInfo[k]!.$3, albumMs[k]! ~/ 60000),
+    ]);
+    return r;
+  }
+
+  // ------------------------------------------------------------------ Local Music (your own files)
+
+  final List<String> localFolders = [];
+  final List<Track> localTracks = [];
+  final Map<String, int> _localMtimes = {};
+
+  /// Hides voice notes and other short recordings (under 45 seconds).
+  bool hideShortLocal = true;
+  bool scanningLocal = false;
+  String? localError;
+
+  bool get localSupported => io.scan != null || local.localMusicSupported;
+
+  /// Your music files, without short recordings when [hideShortLocal] is on.
+  List<Track> get localSongs =>
+      hideShortLocal ? [for (final t in localTracks) if (t.duration == null || t.duration! >= const Duration(seconds: 45)) t] : localTracks;
+
+  /// False if it's already there (or there are 200 folders).
+  Future<bool> addLocalFolder(String path) async {
+    if (localFolders.contains(path) || localFolders.length >= 200) return false;
+    localFolders.add(path);
+    _changed();
+    await rescanLocal();
+    return true;
+  }
+
+  Future<void> removeLocalFolder(String path) async {
+    localFolders.remove(path);
+    _changed();
+    await rescanLocal();
+  }
+
+  void setHideShortLocal(bool on) {
+    hideShortLocal = on;
+    _changed();
+  }
+
+  /// Looks through your folders again, reading only files that changed.
+  Future<void> rescanLocal() async {
+    if (scanningLocal) return;
+    scanningLocal = true;
+    localError = null;
+    notifyListeners();
+    try {
+      final covers = '${await io.musicFolder()}/covers';
+      final r = await io.scanFolders([...localFolders], covers, Map.of(_localMtimes));
+      final present = r.all.toSet();
+      localTracks.removeWhere((t) => !present.contains(t.path));
+      _localMtimes.removeWhere((k, _) => !present.contains(k));
+      for (final f in r.changed) {
+        final path = f['path'] as String;
+        final d = f['duration'];
+        final t = Track.local(
+          path,
+          title: f['title'] as String? ?? path,
+          artist: f['artist'] as String? ?? '',
+          album: f['album'] as String?,
+          duration: d is int ? Duration(milliseconds: d) : null,
+          year: f['year'] as int?,
+          trackNo: f['trackNo'] as int?,
+          art: f['art'] as String?,
+        );
+        final c = _canon(t);
+        final i = localTracks.indexWhere((x) => x.id == t.id);
+        if (i >= 0) {
+          localTracks[i] = c;
+        } else {
+          localTracks.add(c);
+        }
+        if (f['mtime'] is int) _localMtimes[path] = f['mtime'] as int;
+      }
+      localTracks.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    } catch (e) {
+      localError = '$e';
+    }
+    scanningLocal = false;
+    _changed();
+  }
+
+  static String _folderOf(String path) {
+    final i = path.lastIndexOf(RegExp(r'[\\/]'));
+    return i < 0 ? '' : path.substring(0, i);
+  }
+
+  /// Your files grouped into albums (by album name and folder).
+  List<TrackList> get localAlbums {
+    final by = <String, TrackList>{};
+    for (final t in localSongs) {
+      final name = t.album;
+      if (name == null || name.isEmpty) continue;
+      final key = '${name.toLowerCase()}|${_folderOf(t.path!).toLowerCase()}';
+      final a = by.putIfAbsent(key, () => TrackList(id: 'local-album:$key', title: name, subtitle: t.mainArtist, art: t.hasArt ? t.art : null));
+      a.tracks.add(t);
+      if (a.art == null && t.hasArt) a.art = t.art;
+      if (a.subtitle != t.mainArtist && t.mainArtist.isNotEmpty) a.subtitle = 'Various artists';
+    }
+    for (final a in by.values) {
+      a.tracks.sort((x, y) => (x.trackNo ?? 999).compareTo(y.trackNo ?? 999));
+    }
+    return by.values.toList()..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+  }
+
+  /// The artists on your files, with how many songs each.
+  List<(Artist, int)> get localArtists {
+    final count = <String, int>{};
+    final art = <String, String>{};
+    for (final t in localSongs) {
+      for (final a in t.artists) {
+        count[a] = (count[a] ?? 0) + 1;
+        if (t.hasArt) art.putIfAbsent(a, () => t.art);
+      }
+    }
+    final names = count.keys.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return [for (final n in names) (Artist(n, art: art[n]), count[n]!)];
+  }
+
+  // ------------------------------------------------------------------ importing and exporting playlists
+
+  /// A song-list import running: songs looked up so far, of how many.
+  (int, int)? importing;
+
+  /// Makes a playlist from a list of songs ("Artist - Title" lines or a CSV), finding
+  /// each on YouTube Music. Returns the playlist and the songs it couldn't find.
+  Future<(TrackList, List<String>)> importSongList(String name, String text) async {
+    final items = readSongList(text);
+    if (items.isEmpty) {
+      throw InkException('No songs in that list.', hint: 'Put one song on each line, like “Artist - Title”, or open a CSV with track and artist columns.');
+    }
+    final found = List<Track?>.filled(items.length, null);
+    final missing = <String>[];
+    var done = 0, next = 0;
+    importing = (0, items.length);
+    notifyListeners();
+    Future<void> worker() async {
+      while (next < items.length) {
+        final i = next++;
+        final (artist, title) = items[i];
+        try {
+          final r = await yt.searchSongs([artist, title].where((x) => x.isNotEmpty).join(' '), limit: 5);
+          final want = title.toLowerCase();
+          found[i] = r.where((t) => t.title.toLowerCase().contains(want)).firstOrNull ?? r.firstOrNull;
+        } catch (e) {
+          debugPrint('Music: import ${items[i]}: $e');
+        }
+        if (found[i] == null) missing.add(artist.isEmpty ? title : '$artist - $title');
+        importing = (++done, items.length);
+        notifyListeners();
+      }
+    }
+
+    try {
+      await Future.wait([for (var w = 0; w < 3; w++) worker()]);
+    } finally {
+      importing = null;
+    }
+    final tracks = [for (final t in found) ?t];
+    final pl = createPlaylist(name, tracks: tracks);
+    fillDetails(tracks, limit: 20);
+    return (pl, missing);
+  }
+
+  /// Makes a playlist from an .m3u/.m3u8 file or an Ink playlist (.json).
+  Future<TrackList> importPlaylistFile(String fileName, String text) async {
+    final s = text.trimLeft();
+    final name = fileName.split(RegExp(r'[\\/]')).last.replaceFirst(RegExp(r'\.[^.]+$'), '');
+    if (s.startsWith('{')) {
+      Object? j;
+      try {
+        j = jsonDecode(s);
+      } catch (_) {}
+      final l = TrackList.fromJson(j);
+      if (l == null) throw InkException('That isn’t an Ink playlist file.');
+      return createPlaylist(l.title, tracks: l.tracks, description: l.description);
+    }
+    final (title, tracks) = fromM3u(text);
+    if (tracks.isEmpty) return (await importSongList(name, text)).$1;
+    final known = {for (final t in localTracks) t.id: t};
+    final resolved = [for (final t in tracks) known[t.id] ?? t];
+    final pl = createPlaylist(title ?? name, tracks: resolved);
+    fillDetails(resolved, limit: 30);
+    return pl;
+  }
+
+  /// A playlist as an .m3u8 file, or as JSON Ink can open again.
+  String exportPlaylist(TrackList l, {required bool json}) => json ? const JsonEncoder.withIndent('  ').convert(l.toJson()) : toM3u(l);
+
+  /// Searches to suggest as you type: your recent searches, artists and songs you know.
+  List<String> suggestions(String q) {
+    final s = q.trim().toLowerCase();
+    if (s.isEmpty) return recentSearches.take(6).toList();
+    final out = <String>[];
+    void add(String v) {
+      if (v.toLowerCase().contains(s) && v.toLowerCase() != s && !out.any((x) => x.toLowerCase() == v.toLowerCase())) out.add(v);
+    }
+
+    for (final r in recentSearches) {
+      add(r);
+    }
+    for (final a in [...followed, ...topArtists, for (final (a, _) in localArtists) a]) {
+      add(a.name);
+    }
+    for (final t in [...liked, ...recent, ...topTracks, ...localTracks]) {
+      add(t.artist.isEmpty ? t.title : '${t.title} ${t.mainArtist}');
+    }
+    out.sort((a, b) => (b.toLowerCase().startsWith(s) ? 1 : 0) - (a.toLowerCase().startsWith(s) ? 1 : 0));
+    return out.take(8).toList();
+  }
+
+  /// The one copy of a song Ink knows by [id], if any.
+  Track? known(String id) => _known[id];
 
   bool _counted = false;
 
@@ -431,6 +913,7 @@ class MusicService extends ChangeNotifier {
     var n = 0;
     for (final t in tracks) {
       if (n >= limit) break;
+      if (t.isLocal) continue;
       final s = _streams[t.id];
       if ((t.detailed && t.hasArt) && s != null && s.fresh) continue;
       if (_detailQueue.contains(t.id)) continue;
@@ -463,6 +946,10 @@ class MusicService extends ChangeNotifier {
   }
 
   Future<AudioStream> _stream(Track t) async {
+    if (t.isLocal) {
+      if (!await io.fileExists(t.path!)) throw InkException('“${t.title}” isn’t on this computer any more.');
+      return AudioStream(t.path!, expires: DateTime(9999));
+    }
     final local = downloads[t.id];
     if (local != null && await io.fileExists(local)) return AudioStream(local, expires: DateTime(9999));
     final s = _streams[t.id];
@@ -488,14 +975,14 @@ class MusicService extends ChangeNotifier {
   final List<Track> _downloadQueue = [];
   bool _downloadingNow = false;
 
-  bool isDownloaded(Track t) => downloads.containsKey(t.id);
+  bool isDownloaded(Track t) => t.isLocal || downloads.containsKey(t.id);
   bool isListDownloaded(TrackList l) => l.tracks.isNotEmpty && l.tracks.every(isDownloaded);
   List<Track> get downloadedTracks => [for (final id in downloads.keys) ?_known[id]];
 
   /// Downloads songs one at a time, so they play without a connection.
   void download(Iterable<Track> tracks) {
     for (final t in tracks) {
-      if (isDownloaded(t) || downloading.containsKey(t.id)) continue;
+      if (t.isLocal || isDownloaded(t) || downloading.containsKey(t.id)) continue;
       _downloadQueue.add(_canon(t));
       downloading[t.id] = 0;
     }
@@ -507,11 +994,11 @@ class MusicService extends ChangeNotifier {
     if (_downloadingNow) return;
     _downloadingNow = true;
     try {
-      final dir = await io.musicFolder();
       while (_downloadQueue.isNotEmpty) {
+        final dir = await downloadFolder();
         final t = _downloadQueue.removeAt(0);
         try {
-          final path = await yt.download(t.id, dir, onProgress: (p) {
+          final path = await yt.download(t.id, dir, format: downloadQuality.format, onProgress: (p) {
             downloading[t.id] = p;
             notifyListeners();
           });
@@ -532,7 +1019,7 @@ class MusicService extends ChangeNotifier {
       _downloadQueue.remove(t);
       downloading.remove(t.id);
       final path = downloads.remove(t.id);
-      if (path != null) await io.deleteFile(path);
+      if (path != null && !t.isLocal) await io.deleteFile(path);
     }
     _changed();
   }
@@ -541,28 +1028,49 @@ class MusicService extends ChangeNotifier {
 
   final Map<String, List<LyricLine>?> _lyrics = {};
 
-  /// Lyrics for [t] from your lyrics source; null when there are none (or no source).
+  /// Which lyrics source each song's lyrics came from (its address's host).
+  final Map<String, String> lyricsFrom = {};
+
+  /// Your lyrics sources, one address per line, tried together.
+  List<String> get lyricsSources => [for (final l in lyricsSource.split(RegExp(r'[\r\n]+'))) if (l.trim().isNotEmpty) l.trim()];
+
+  /// Lyrics for [t] from your lyrics sources, preferring word timings, then line
+  /// timings, then plain words; null when there are none (or no source).
   Future<List<LyricLine>?> lyrics(Track t) async {
     if (_lyrics.containsKey(t.id)) return _lyrics[t.id];
     final fetch = io.fetch;
-    if (lyricsSource.isEmpty || fetch == null) return null;
+    final sources = lyricsSources;
+    if (sources.isEmpty || fetch == null) return null;
     final title = t.title.replaceAll(RegExp(r'\s*[\(\[](feat|ft|with|from|official|lyric|audio|video|remaster)[^\)\]]*[\)\]]', caseSensitive: false), '').trim();
     String q(String v) => Uri.encodeQueryComponent(v);
-    final url = lyricsSource
-        .replaceAll('{artist}', q(t.mainArtist))
-        .replaceAll('{title}', q(title))
-        .replaceAll('{album}', q(t.album ?? ''))
-        .replaceAll('{duration}', '${t.duration?.inSeconds ?? ''}');
-    final u = Uri.tryParse(url);
-    if (u == null || !u.hasScheme) return null;
-    try {
-      final body = await fetch(u);
-      final lines = body == null ? null : _readLyrics(body);
-      return _lyrics[t.id] = (lines == null || lines.isEmpty) ? null : lines;
-    } catch (e) {
-      debugPrint('Music: lyrics: $e');
-      return null;
+    Future<List<LyricLine>?> from(String template) async {
+      final url = template
+          .replaceAll('{artist}', q(t.mainArtist))
+          .replaceAll('{title}', q(title))
+          .replaceAll('{album}', q(t.album ?? ''))
+          .replaceAll('{duration}', '${t.duration?.inSeconds ?? ''}');
+      final u = Uri.tryParse(url);
+      if (u == null || !u.hasScheme) return null;
+      try {
+        final body = await fetch(u);
+        final lines = body == null ? null : _readLyrics(body);
+        return lines == null || lines.isEmpty ? null : lines;
+      } catch (e) {
+        debugPrint('Music: lyrics from ${u.host}: $e');
+        return null;
+      }
     }
+
+    final found = await Future.wait([for (final src in sources) from(src)]);
+    List<LyricLine>? best;
+    for (final (i, l) in found.indexed) {
+      if (l == null) continue;
+      if (best == null || lyricTiming(l).index > lyricTiming(best).index) {
+        best = l;
+        lyricsFrom[t.id] = Uri.tryParse(sources[i].replaceAll(RegExp(r'\{[a-z]+\}'), 'x'))?.host ?? 'your source';
+      }
+    }
+    return _lyrics[t.id] = best;
   }
 
   static List<LyricLine>? _readLyrics(String body) {
@@ -771,9 +1279,18 @@ class MusicService extends ChangeNotifier {
     return info;
   }
 
+  /// The YouTube song for [t]: itself, or for a file of yours, the song it is.
+  Future<String?> _ytIdFor(Track t) async {
+    if (!t.isLocal) return t.id;
+    final r = await yt.searchSongs([t.mainArtist, t.title].where((x) => x.isNotEmpty).join(' '), limit: 1);
+    return r.firstOrNull?.id;
+  }
+
   /// A radio of songs like [t].
   Future<TrackList> radio(Track t) async {
-    final songs = (await yt.mix(t.id)).map(_canon).toList();
+    final id = await _ytIdFor(t);
+    if (id == null) throw InkException('Couldn’t find songs like “${t.title}”.');
+    final songs = (await yt.mix(id)).map(_canon).where((x) => x.id == id || !skippedOften(x)).toList();
     if (songs.isEmpty || songs.first.id != t.id) songs.insert(0, _canon(t));
     return TrackList(id: 'mix-${t.id}', title: '${t.title} radio', subtitle: 'Songs like ${t.title}', art: t.art, tracks: songs, kind: TrackListKind.mix);
   }
@@ -791,7 +1308,9 @@ class MusicService extends ChangeNotifier {
   Future<List<Track>> recommend(TrackList list, {int count = 10}) async {
     if (list.tracks.isEmpty) return const [];
     final seed = list.tracks[Random().nextInt(list.tracks.length)];
-    final r = await yt.mix(seed.id, limit: 30);
+    final id = await _ytIdFor(seed);
+    if (id == null) return const [];
+    final r = await yt.mix(id, limit: 30);
     final have = list.tracks.toSet();
     final out = [for (final t in r.map(_canon)) if (!have.contains(t)) t].take(count).toList();
     fillDetails(out, limit: count);
@@ -832,28 +1351,108 @@ class MusicService extends ChangeNotifier {
   int _playGen = 0;
   int _failures = 0;
 
-  AudioOut get _audio {
-    final a = _audioOut;
-    if (a != null) return a;
-    final made = _audioOut = _makeAudio();
-    unawaited(made.setVolume(volume));
+  /// The player that's playing. A second one ([_spare]) takes over during a crossfade.
+  AudioOut get _audio => _audioOut ??= _newAudio();
+  AudioOut? _spare;
+  bool _fading = false;
+  int _fadeGen = 0;
+  String? _noFadeFor;
+
+  AudioOut _newAudio() {
+    final made = _makeAudio();
+    bool active() => identical(made, _audioOut);
+    unawaited(made.setVolume(_outVolume));
     if (audioFilters.isNotEmpty) unawaited(made.setFilters(audioFilters));
+    if (speed != 1) unawaited(made.setSpeed(speed));
+    if (outputDevice != 'auto') unawaited(made.setDevice(outputDevice));
     _subs
       ..add(made.position.listen((p) {
+        if (!active()) return;
         position.value = p;
         _countPlay(p);
+        _listenTick(p);
+        _maybeCrossfade(p);
       }))
       ..add(made.duration.listen((d) {
-        if (d > Duration.zero) length.value = d;
+        if (active() && d > Duration.zero) length.value = d;
       }))
       ..add(made.playing.listen((p) {
-        if (p == playing) return;
+        if (!active() || p == playing) return;
         playing = p;
         notifyListeners();
       }))
-      ..add(made.finished.listen((_) => _finished()))
+      ..add(made.finished.listen((_) {
+        if (active() && !_fading) _finished();
+      }))
       ..add(made.errors.listen((e) => debugPrint('Music: player: $e')));
     return made;
+  }
+
+  void _maybeCrossfade(Duration p) {
+    if (crossfade <= 0 || _fading || loading || !playing) return;
+    final cf = Duration(seconds: crossfade);
+    final len = length.value;
+    if (len < cf * 3 || p < len - cf) return;
+    if (repeat == MusicRepeat.one || sleepAfterSong || index + 1 >= queue.length) return;
+    if (queue[index + 1].id == _noFadeFor) return;
+    unawaited(_crossfadeNext(cf));
+  }
+
+  /// Starts the next song on the other player and fades between the two.
+  Future<void> _crossfadeNext(Duration cf) async {
+    _fading = true;
+    final fade = ++_fadeGen;
+    final old = _audioOut!;
+    final at = index + 1;
+    final t = queue[at];
+    final gen = _playGen;
+    final AudioStream s;
+    try {
+      s = await _stream(t);
+    } catch (_) {
+      _noFadeFor = t.id; // let this song end and the next start the usual way
+      _fading = false;
+      return;
+    }
+    if (gen != _playGen || fade != _fadeGen) {
+      _fading = false;
+      return;
+    }
+    final fresh = _spare ?? _newAudio();
+    _spare = null;
+    await fresh.setVolume(0);
+    _audioOut = fresh;
+    await fresh.open(s.url, s.headers);
+    _endListen();
+    index = at;
+    _playGen++;
+    _counted = false;
+    position.value = Duration.zero;
+    length.value = t.duration ?? Duration.zero;
+    playing = true;
+    _remember(t);
+    _startListen(t);
+    notifyListeners();
+    final n = index + 1 < queue.length ? queue[index + 1] : null;
+    if (n != null) fillDetails([n], limit: 1);
+    const steps = 24;
+    for (var i = 1; i <= steps; i++) {
+      await Future<void>.delayed(cf ~/ steps);
+      if (fade != _fadeGen) break;
+      unawaited(fresh.setVolume(_outVolume * i / steps));
+      unawaited(old.setVolume(_outVolume * (1 - i / steps)));
+    }
+    await old.stop();
+    unawaited(old.setVolume(_outVolume));
+    _spare = old;
+    _fading = false;
+  }
+
+  /// Stops a crossfade halfway (you picked another song).
+  void _cancelFade() {
+    if (!_fading) return;
+    _fadeGen++;
+    unawaited(_audioOut?.setVolume(_outVolume));
   }
 
   /// Plays [tracks] from [start], replacing the queue.
@@ -963,7 +1562,10 @@ class MusicService extends ChangeNotifier {
     await seek(to < Duration.zero ? Duration.zero : (length.value > Duration.zero && to > length.value ? length.value : to));
   }
 
-  Future<void> next() => _advance(user: true);
+  Future<void> next() {
+    _endListen(skipped: true);
+    return _advance(user: true);
+  }
 
   /// Back to the start of the song, or the song before if it just began.
   Future<void> previous() async {
@@ -1024,7 +1626,9 @@ class MusicService extends ChangeNotifier {
     final c = current;
     if (c == null) return;
     try {
-      final mix = (await yt.mix(c.id, limit: 25)).map(_canon).where((t) => !queue.contains(t)).take(8).toList();
+      final id = await _ytIdFor(c);
+      if (id == null) return;
+      final mix = (await yt.mix(id, limit: 25)).map(_canon).where((t) => !queue.contains(t) && !skippedOften(t)).take(8).toList();
       if (!smartShuffle) return;
       var at = index + 1;
       for (final t in mix) {
@@ -1132,6 +1736,8 @@ class MusicService extends ChangeNotifier {
   Future<void> _playCurrent() async {
     final t = current;
     if (t == null) return;
+    _cancelFade();
+    _endListen();
     final gen = ++_playGen;
     loading = true;
     playError = null;
@@ -1145,6 +1751,7 @@ class MusicService extends ChangeNotifier {
       if (gen != _playGen) return;
       await _audio.open(s.url, s.headers);
       _failures = 0;
+      _startListen(t);
       // Have the next song's audio ready before this one ends.
       final n = index + 1 < queue.length ? queue[index + 1] : null;
       if (n != null) fillDetails([n], limit: 1);
@@ -1182,7 +1789,10 @@ class MusicService extends ChangeNotifier {
     index = -1;
     loading = false;
     playing = false;
+    _cancelFade();
+    _endListen();
     await _audioOut?.stop();
+    await _spare?.stop();
     notifyListeners();
   }
 
@@ -1193,6 +1803,7 @@ class MusicService extends ChangeNotifier {
     }
     _sleep?.cancel();
     unawaited(_audioOut?.dispose());
+    unawaited(_spare?.dispose());
     super.dispose();
   }
 }

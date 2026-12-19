@@ -59,7 +59,13 @@ class _Song extends StatelessWidget {
     final m = App.music;
     final liked = m.isLiked(t);
     return Row(children: [
-      GestureDetector(onTap: onOpen, child: MusicArt(url: t.art, size: 54, radius: 4)),
+      Tooltip(
+        message: 'Full screen · N',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(onTap: () => FullScreenPlayer.open(context), child: MusicArt(url: t.art, size: 54, radius: 4)),
+        ),
+      ),
       const SizedBox(width: Gap.md),
       Flexible(
         child: GestureDetector(
@@ -257,10 +263,10 @@ class _Extras extends StatelessWidget {
         ),
       ),
       InkIconButton(
-        icon: m.volume == 0 ? Icons.volume_off_rounded : (m.volume < 50 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
-        tooltip: m.volume == 0 ? 'Unmute' : 'Mute',
+        icon: m.muted || m.volume == 0 ? Icons.volume_off_rounded : (m.volume < 50 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
+        tooltip: m.muted ? 'Unmute · M' : 'Mute · M',
         size: 32,
-        onPressed: () => m.setVolume(m.volume == 0 ? 70 : 0),
+        onPressed: () => m.volume == 0 ? m.setVolume(70) : m.toggleMute(),
       ),
       SizedBox(
         width: 120,
@@ -273,7 +279,7 @@ class _Extras extends StatelessWidget {
             overlayShape: SliderComponentShape.noOverlay,
             thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
           ),
-          child: Slider(value: m.volume, max: 100, onChanged: m.setVolume),
+          child: Slider(value: m.muted ? 0 : m.volume, max: 100, onChanged: m.setVolume),
         ),
       ),
       InkIconButton(icon: Icons.open_in_full_rounded, tooltip: 'Full screen', size: 32, onPressed: () => FullScreenPlayer.open(context)),

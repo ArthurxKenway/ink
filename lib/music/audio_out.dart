@@ -16,6 +16,13 @@ abstract class AudioOut {
 
   /// mpv audio filters (equalizer, loudness); empty for none.
   Future<void> setFilters(String af);
+
+  /// Playback speed (1 is normal); the pitch stays the same.
+  Future<void> setSpeed(double speed);
+
+  /// Sound outputs: (id, name). The first is "the system's default".
+  Future<List<(String, String)>> devices();
+  Future<void> setDevice(String id);
   Stream<Duration> get position;
   Stream<Duration> get duration;
   Stream<bool> get playing;
@@ -48,6 +55,25 @@ class MpvAudioOut implements AudioOut {
     final native = _p.platform;
     if (native is NativePlayer) await native.setProperty('af', af);
   }
+  @override
+  Future<void> setSpeed(double speed) => _p.setRate(speed);
+  @override
+  Future<List<(String, String)>> devices() async {
+    var list = _p.state.audioDevices;
+    if (list.length <= 1) {
+      list = await _p.stream.audioDevices.firstWhere((l) => l.length > 1).timeout(const Duration(seconds: 2), onTimeout: () => _p.state.audioDevices);
+    }
+    return [
+      for (final d in list) (d.name, d.name == 'auto' ? 'System default' : (d.description.isEmpty ? d.name : d.description)),
+    ];
+  }
+
+  @override
+  Future<void> setDevice(String id) async {
+    final d = _p.state.audioDevices.where((d) => d.name == id).firstOrNull;
+    await _p.setAudioDevice(d ?? AudioDevice.auto());
+  }
+
   @override
   Stream<Duration> get position => _p.stream.position;
   @override
