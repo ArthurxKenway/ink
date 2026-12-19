@@ -48,33 +48,83 @@ class SplitHelloSocketFactory(private val chunk: Int = 8) : SocketFactory() {
         }
     }
 
-    /** Splits the first [SPLIT_BYTES] bytes, however they are written; the rest passes through. */
+    /**
+     * Holds the first TLS record (the ClientHello), rewrites it as many small
+     * records, then sends the start of it as separate small TCP segments with a
+     * short pause between them. Linux merges back-to-back small writes into one
+     * packet even with Nagle off (TCP autocorking), so the pause is what keeps
+     * them apart; the small records still hide the site name if they get merged.
+     * Anything that isn't TLS just has its first bytes paced the same way.
+     */
     private class SplitOutputStream(out: OutputStream, private val chunk: Int) : FilterOutputStream(out) {
-        private var toSplit = SPLIT_BYTES
+        private var done = false
+        private val held = java.io.ByteArrayOutputStream()
 
-        override fun write(b: Int) {
-            out.write(b)
-            if (toSplit > 0) {
-                out.flush()
-                toSplit--
-            }
+        override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+        @Synchronized
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (done) return out.write(b, off, len)
+            held.write(b, off, len)
+            val all = held.toByteArray()
+            val rewritten = splitHello(all) ?: return // the record is still arriving
+            done = true
+            held.reset()
+            pace(rewritten)
         }
 
-        override fun write(b: ByteArray, off: Int, len: Int) {
+        override fun flush() {
+            if (!done && held.size() > 0) {
+                // Something flushed before a whole record arrived; send what we have.
+                done = true
+                pace(held.toByteArray().also { held.reset() })
+            }
+            out.flush()
+        }
+
+        private fun pace(data: ByteArray) {
             var i = 0
-            while (i < len && toSplit > 0) {
-                val n = min(min(chunk, len - i), toSplit)
-                out.write(b, off + i, n)
+            var piece = 1 // one byte first, then [PIECE]-byte pieces
+            while (i < data.size && i < PACED_BYTES) {
+                val n = min(piece, data.size - i)
+                out.write(data, i, n)
                 out.flush()
                 i += n
-                toSplit -= n
+                piece = PIECE
+                if (i < data.size && i < PACED_BYTES) Thread.sleep(1)
             }
-            if (i < len) out.write(b, off + i, len - i)
+            if (i < data.size) out.write(data, i, data.size - i)
+            out.flush()
         }
     }
 
-    private companion object {
-        // A ClientHello is usually 500 to 1,800 bytes; the site name sits well inside this.
-        const val SPLIT_BYTES = 2048
+    companion object {
+        // The site name sits in the first few hundred bytes of the hello.
+        const val PACED_BYTES = 1024
+        const val PIECE = 64
+        const val RECORD = 32
+
+        /**
+         * Rewrites the first TLS record in [b] as records of at most [RECORD] bytes.
+         * Null while the record is still arriving; [b] unchanged when it isn't TLS.
+         */
+        fun splitHello(b: ByteArray): ByteArray? {
+            if (b.isEmpty()) return null
+            if (b[0] != 0x16.toByte()) return b
+            if (b.size < 5) return null
+            val len = ((b[3].toInt() and 0xff) shl 8) or (b[4].toInt() and 0xff)
+            if (b[1] != 3.toByte() || len == 0 || len > 16384) return b
+            if (b.size < 5 + len) return null
+            val out = java.io.ByteArrayOutputStream(b.size + (len / RECORD + 1) * 5)
+            var i = 0
+            while (i < len) {
+                val n = min(RECORD, len - i)
+                out.write(byteArrayOf(0x16, b[1], b[2], (n shr 8).toByte(), (n and 0xff).toByte()))
+                out.write(b, 5 + i, n)
+                i += n
+            }
+            out.write(b, 5 + len, b.size - 5 - len)
+            return out.toByteArray()
+        }
     }
 }

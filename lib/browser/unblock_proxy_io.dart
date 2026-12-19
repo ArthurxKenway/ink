@@ -37,8 +37,11 @@ class UnblockProxy {
         }
       }();
 
-  /// How the bridge does it: the first 2 KB in 8-byte pieces.
-  static const splitBytes = 2048, chunk = 8;
+  /// How the bridge does it: the first 1 KB goes out as one byte, then 64-byte
+  /// pieces, with a 1 ms pause between them. Linux merges back-to-back small
+  /// writes into one packet even with Nagle off (TCP autocorking); the pause
+  /// keeps them apart.
+  static const splitBytes = 1024, chunk = 64;
 
   static bool get _split => App.settings.splitTls;
 
@@ -140,16 +143,19 @@ class UnblockProxy {
   /// as separate small segments.
   static Future<void> _pipe(Socket client, _HeadReader reader, Socket remote, {required Uint8List rest, required bool split}) async {
     var toSplit = split ? splitBytes : 0;
+    var piece = 1;
     var queue = Future<void>.value();
 
     Future<void> send(Uint8List data) async {
       var i = 0;
       while (i < data.length && toSplit > 0) {
-        final n = [chunk, data.length - i, toSplit].reduce((a, b) => a < b ? a : b);
+        final n = [piece, data.length - i, toSplit].reduce((a, b) => a < b ? a : b);
         remote.add(data.sublist(i, i + n));
         await remote.flush();
         i += n;
         toSplit -= n;
+        piece = chunk;
+        if (toSplit > 0) await Future<void>.delayed(const Duration(milliseconds: 1));
       }
       if (i < data.length) remote.add(i == 0 ? data : data.sublist(i));
     }
