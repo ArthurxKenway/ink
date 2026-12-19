@@ -162,6 +162,7 @@ class Webview {
   bool SetBackgroundColor(int32_t color);
   bool SetZoomFactor(double factor);
   bool Suspend();
+  bool SetVisible(bool visible);
   bool Resume();
 
   bool SetVirtualHostNameMapping(const std::string& hostName,

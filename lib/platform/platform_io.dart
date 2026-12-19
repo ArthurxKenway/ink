@@ -400,10 +400,29 @@ class _IoBridgeLauncher implements BridgeLauncher {
     return await f.exists() ? f.path : null;
   }
 
+  /// The bridge spends its time waiting on websites, so it's tuned to stay light:
+  /// - the serial collector, not one with a thread per core, and a heap it hands back;
+  /// - only the quick JIT compiler, on one thread, instead of hot compiler threads;
+  /// - two cores' worth of worker threads for its thread pools.
+  static const _jvmFlags = [
+    '-Xms32m',
+    '-Xmx512m',
+    '-XX:+UseSerialGC',
+    '-XX:MinHeapFreeRatio=10',
+    '-XX:MaxHeapFreeRatio=30',
+    '-XX:TieredStopAtLevel=1',
+    '-XX:CICompilerCount=1',
+    '-XX:ReservedCodeCacheSize=64m',
+    '-XX:ActiveProcessorCount=2',
+    '-Xss512k',
+    '-XX:-UsePerfData',
+    '-Xshare:auto',
+  ];
+
   @override
   Future<Uri> start({required String javaPath, required String jarPath, required String dataDir, required String token, String? dns, bool splitTls = false}) async {
     await stop();
-    final proc = await Process.start(javaPath, ['-Xmx768m', '-jar', jarPath, '--port', '0', '--data', dataDir],
+    final proc = await Process.start(javaPath, [..._jvmFlags, '-jar', jarPath, '--port', '0', '--data', dataDir],
         environment: {'INK_BRIDGE_TOKEN': token, if (dns != null && dns != 'system') 'INK_BRIDGE_DOH': dns, if (splitTls) 'INK_BRIDGE_SPLIT_TLS': '1'});
     _proc = proc;
     final ready = Completer<Uri>();

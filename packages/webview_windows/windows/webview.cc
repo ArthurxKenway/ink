@@ -878,6 +878,15 @@ bool Webview::Suspend() {
                  .Get()) == S_OK;
 }
 
+// Hidden pages are throttled by Edge like background tabs, but keep running
+// (audio keeps playing), unlike Suspend.
+bool Webview::SetVisible(bool visible) {
+  if (!IsValid()) {
+    return false;
+  }
+  return webview_controller_->put_IsVisible(visible) == S_OK;
+}
+
 bool Webview::Resume() {
   if (!IsValid()) {
     return false;

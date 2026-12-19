@@ -8,11 +8,14 @@ import '../sources/source.dart';
 
 /// Talks to the ink-bridge sidecar (see docs/ANIYOMI_BRIDGE.md).
 class BridgeClient {
-  BridgeClient(this._http, this.base, this.token);
+  BridgeClient(InkHttpClient http, Uri base, String token) : this.lazy(http, () async => (base: base, token: token));
+
+  /// A client that asks [connect] where the bridge is before each request, so it can
+  /// start the bridge when it's needed and survive it being restarted.
+  BridgeClient.lazy(this._http, this._connect);
 
   final InkHttpClient _http;
-  final Uri base;
-  final String token;
+  final Future<({Uri base, String token})> Function() _connect;
 
   static String newToken() {
     final r = Random.secure();
@@ -20,11 +23,12 @@ class BridgeClient {
   }
 
   Future<dynamic> _req(String method, String path, {Object? body, Map<String, String>? query}) async {
-    final uri = base.replace(path: path, queryParameters: query);
+    final c = await _connect();
+    final uri = c.base.replace(path: path, queryParameters: query);
     final res = await _http.send(InkRequest(
       uri.toString(),
       method: method,
-      headers: {'X-Ink-Token': token, if (body != null) 'Content-Type': 'application/json'},
+      headers: {'X-Ink-Token': c.token, if (body != null) 'Content-Type': 'application/json'},
       body: body == null ? null : utf8.encode(jsonEncode(body)),
     ));
     final text = res.decode('utf-8');

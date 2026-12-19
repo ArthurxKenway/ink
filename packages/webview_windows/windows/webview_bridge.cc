@@ -37,6 +37,7 @@ constexpr auto kMethodSetZoomFactor = "setZoomFactor";
 constexpr auto kMethodOpenDevTools = "openDevTools";
 constexpr auto kMethodSuspend = "suspend";
 constexpr auto kMethodResume = "resume";
+constexpr auto kMethodSetHidden = "setHidden";
 constexpr auto kMethodSetVirtualHostNameMapping = "setVirtualHostNameMapping";
 constexpr auto kMethodClearVirtualHostNameMapping =
     "clearVirtualHostNameMapping";
@@ -506,6 +507,21 @@ void WebviewBridge::HandleMethodCall(
     texture_bridge_->Stop();
     webview_->Suspend();
     return result->Success();
+  }
+
+  // setHidden bool: stop or restart the frame capture and tell the page it's hidden.
+  if (method_name.compare(kMethodSetHidden) == 0) {
+    if (const auto hidden = std::get_if<bool>(method_call.arguments())) {
+      if (*hidden) {
+        texture_bridge_->Stop();
+        webview_->SetVisible(false);
+      } else {
+        webview_->SetVisible(true);
+        texture_bridge_->Start();
+      }
+      return result->Success();
+    }
+    return result->Error(kErrorInvalidArgs);
   }
 
   // resume

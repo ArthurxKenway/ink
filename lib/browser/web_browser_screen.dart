@@ -44,6 +44,9 @@ class _Tab {
   /// The ad-blocking page script, while it's added.
   String? adScript;
   bool ready = false, loading = false, canBack = false, canForward = false;
+
+  /// Hidden while another tab, or another part of Ink, is in front.
+  bool hidden = false;
   String url = 'about:blank', title = '';
   String? error;
 
@@ -77,6 +80,31 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
   _Tab? get tab => tabs.isEmpty ? null : tabs[current];
 
   bool _started = false;
+
+  /// The Web tab is on screen (the shell turns tickers off for tabs you've left).
+  bool _onScreen = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final on = TickerMode.valuesOf(context).enabled;
+    if (on != _onScreen) {
+      _onScreen = on;
+      _syncHidden();
+    }
+  }
+
+  /// Only the selected tab, while the Web tab is in front, renders; the rest stop
+  /// sending frames to Ink and are throttled like background tabs.
+  void _syncHidden() {
+    for (final t in tabs) {
+      final hide = !_onScreen || t != tab;
+      if (!t.ready || t.hidden == hide) continue;
+      t.hidden = hide;
+      t.web.setHidden(hide).catchError((Object _) {});
+    }
+  }
+
   void _onOpenRequest() {
     final u = webOpenRequests.value;
     if (u == null || !_started) return;
@@ -157,6 +185,7 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
             })))
         ..add(t.web.intercepts.listen((i) => _intercepted(t, i)));
       up(() => t.ready = true);
+      _syncHidden();
       if (url != null) await t.web.loadUrl(url);
       if (select && url == null) _addressFocus.requestFocus();
     } on PlatformException catch (e) {
@@ -189,6 +218,7 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
   void _select(int i) {
     if (i < 0 || i >= tabs.length) return;
     setState(() => current = i);
+    _syncHidden();
     final t = tabs[i];
     _address.text = t.blank ? '' : t.url;
     _save();

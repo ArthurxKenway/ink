@@ -721,6 +721,7 @@ class _BridgeState extends State<_Bridge> {
         InkTextField(controller: _jar, mono: true, hint: _detectedJar ?? 'Path to ink-bridge.jar', onSubmitted: (_) => _savePaths()),
         _Field(
           label: 'Start with Ink',
+          help: 'Off: it starts when an anime source needs it, and stops after 10 minutes unused.',
           child: InkSwitch(value: App.settings.autoStartBridge, onChanged: (v) => App.settings.update((s) => s.autoStartBridge = v)),
         ),
         if (ext.bridgeLog.isNotEmpty) ...[

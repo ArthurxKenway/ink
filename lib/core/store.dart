@@ -120,7 +120,8 @@ class Settings extends ChangeNotifier {
   Set<String> languages = {'English'};
   String? javaPath;
   String? bridgeJarPath;
-  bool autoStartBridge = true;
+  /// Start ink-bridge when Ink opens; otherwise it starts the first time an anime source needs it.
+  bool autoStartBridge = false;
 
   /// Start the built-in torrent streaming engine with Ink, when it's bundled.
   bool streamEngine = true;
@@ -190,7 +191,8 @@ class Settings extends ChangeNotifier {
     languages = Set<String>.from(j['languages'] ?? languages);
     javaPath = j['javaPath'];
     bridgeJarPath = j['bridgeJarPath'];
-    autoStartBridge = j['autoStartBridge'] ?? true;
+    // A new key: the old one was on for everyone, from when the bridge only started this way.
+    autoStartBridge = j['bridgeAtLaunch'] ?? false;
     streamEngine = j['streamEngine'] ?? true;
     torrentNoticeSeen = j['torrentNoticeSeen'] ?? false;
     downloadDir = j['downloadDir'] as String?;
@@ -231,7 +233,7 @@ class Settings extends ChangeNotifier {
           'languages': languages.toList(),
           'javaPath': javaPath,
           'bridgeJarPath': bridgeJarPath,
-          'autoStartBridge': autoStartBridge,
+          'bridgeAtLaunch': autoStartBridge,
           'streamEngine': streamEngine,
           'torrentNoticeSeen': torrentNoticeSeen,
           'downloadDir': downloadDir,

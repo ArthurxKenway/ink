@@ -483,6 +483,16 @@ class WebviewController extends ValueNotifier<WebviewValue> {
     return _methodChannel.invokeMethod('suspend');
   }
 
+  /// Hides the web view: no frames are captured and the page is throttled like a
+  /// background tab, but it keeps running (audio keeps playing).
+  Future<void> setHidden(bool hidden) async {
+    if (_isDisposed) {
+      return;
+    }
+    assert(value.isInitialized);
+    return _methodChannel.invokeMethod('setHidden', hidden);
+  }
+
   /// Resumes the web view.
   Future<void> resume() async {
     if (_isDisposed) {

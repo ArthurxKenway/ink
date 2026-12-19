@@ -118,7 +118,8 @@ class _BridgeBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
-    if (state == BridgeState.running) return const SizedBox.shrink();
+    // Stopped is normal: it starts by itself when an anime source needs it.
+    if (state == BridgeState.running || state == BridgeState.stopped) return const SizedBox.shrink();
     final (String title, String body) = switch (state) {
       BridgeState.unsupported => ('Anime sources need the desktop app', 'Aniyomi extensions run in ink-bridge, which this preview build can’t start.'),
       BridgeState.notConfigured => ('ink-bridge isn’t set up', message ?? 'Point Ink at Java and ink-bridge.jar in Settings.'),

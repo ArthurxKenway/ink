@@ -64,6 +64,10 @@ class AppShell extends StatefulWidget {
 
 class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin {
   Destination current = Destination.home;
+
+  /// Tabs opened so far. A tab is built the first time you open it and kept after,
+  /// so launch doesn't load every screen (and the Web tab's browser) at once.
+  final Set<Destination> _opened = {Destination.home};
   final Map<Destination, GlobalKey<NavigatorState>> _navs = {for (final d in Destination.values) d: GlobalKey<NavigatorState>()};
   final Map<Destination, FocusScopeNode> _scopes = {for (final d in Destination.values) d: FocusScopeNode(debugLabel: d.name)};
 
@@ -119,7 +123,10 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
       _navs[d]!.currentState?.popUntil((r) => r.isFirst);
       return;
     }
-    setState(() => current = d);
+    setState(() {
+      current = d;
+      _opened.add(d);
+    });
     if (d == Destination.home) {
       HomeScreen.restoreSpotlight();
     } else {
@@ -239,6 +246,9 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
         children: [
           // Pages you aren't looking at keep their state but stop animating.
           for (final d in Destination.shown)
+            if (!_opened.contains(d))
+              const SizedBox.shrink()
+            else
             TickerMode(
               enabled: d == current,
               child: FocusScope(

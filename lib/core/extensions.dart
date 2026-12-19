@@ -24,19 +24,69 @@ class Extensions extends ChangeNotifier {
   // ------------------------------------------------------------ bridge
   BridgeState bridgeState = BridgeState.stopped;
   String? bridgeMessage;
-  BridgeClient? _bridge;
   final List<String> bridgeLog = [];
   List<Map<String, dynamic>> _aniInstalled = [];
   StreamSubscription<String>? _logSub;
 
+  /// Where the running bridge listens, or null while it's stopped.
+  ({Uri base, String token})? _conn;
+  Future<void>? _starting;
+
+  /// The one client everything uses: it starts the bridge when a request needs it.
+  late final BridgeClient _bridge = BridgeClient.lazy(_http, _connection);
+
+  /// The bridge is a Java program (a few hundred MB, and CPU to start), so it runs
+  /// only while anime sources are in use and stops after this long unused.
+  @visibleForTesting
+  Duration idleStop = const Duration(minutes: 10);
+  DateTime _lastUse = DateTime.now();
+  int _inFlight = 0;
+  Timer? _idle;
+
   Future<void> init() async {
     await ln.load();
+    // The installed anime extensions from last time, so their sources show without the bridge.
+    final cached = await _store.readJson('bridge-extensions');
+    if (cached is List) _aniInstalled = [for (final e in cached) if (e is Map) Map<String, dynamic>.from(e)];
     if (!_launcher.supported) {
       bridgeState = BridgeState.unsupported;
     } else if (_settings.autoStartBridge) {
       unawaited(startBridge(quiet: true));
     }
     notifyListeners();
+  }
+
+  Future<({Uri base, String token})> _connection() async {
+    _lastUse = DateTime.now();
+    if (_conn == null) {
+      if (!_launcher.supported) throw InkException('Anime sources need the desktop app.');
+      await (_starting ??= startBridge(quiet: true).whenComplete(() => _starting = null));
+    }
+    final c = _conn;
+    if (c == null) {
+      throw InkException(bridgeMessage ?? 'ink-bridge didn’t start.', hint: 'Check Java and ink-bridge.jar in Settings → Anime extensions.');
+    }
+    return c;
+  }
+
+  /// Runs [f] against the bridge, keeping it from stopping meanwhile.
+  Future<T> _use<T>(Future<T> Function(BridgeClient b) f) async {
+    _inFlight++;
+    try {
+      return await f(_bridge);
+    } finally {
+      _inFlight--;
+      _lastUse = DateTime.now();
+    }
+  }
+
+  @visibleForTesting
+  void checkIdle() => _checkIdle();
+
+  void _checkIdle() {
+    if (_conn == null || _inFlight > 0 || busy.isNotEmpty) return;
+    if (DateTime.now().difference(_lastUse) < idleStop) return;
+    unawaited(stopBridge(message: 'Stopped while unused. It starts again when you open an anime source.'));
   }
 
   Future<({String? java, String? jar})> bridgePaths() async => (
@@ -55,6 +105,7 @@ class Extensions extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (bridgeState == BridgeState.running) await stopBridge();
     bridgeState = BridgeState.starting;
     bridgeMessage = null;
     notifyListeners();
@@ -66,9 +117,11 @@ class Extensions extends ChangeNotifier {
       final token = BridgeClient.newToken();
       final dataDir = '${_store.kv.location ?? '.'}${_sep}bridge';
       final uri = await _launcher.start(javaPath: paths.java!, jarPath: paths.jar!, dataDir: dataDir, token: token, dns: _settings.dns, splitTls: _settings.splitTls);
-      final client = BridgeClient(_http, uri, token);
-      final h = await client.health();
-      _bridge = client;
+      final h = await BridgeClient(_http, uri, token).health();
+      _conn = (base: uri, token: token);
+      _lastUse = DateTime.now();
+      _idle?.cancel();
+      _idle = Timer.periodic(const Duration(minutes: 1), (_) => _checkIdle());
       bridgeState = BridgeState.running;
       bridgeMessage = 'ink-bridge ${h['version'] ?? ''}'.trim();
       await _refreshAniInstalled();
@@ -81,18 +134,20 @@ class Extensions extends ChangeNotifier {
 
   String get _sep => (_store.kv.location ?? '').contains('\\') ? '\\' : '/';
 
-  Future<void> stopBridge() async {
+  Future<void> stopBridge({String? message}) async {
+    _idle?.cancel();
+    _idle = null;
+    _conn = null;
     await _launcher.stop();
-    _bridge = null;
-    _aniInstalled = [];
     bridgeState = BridgeState.stopped;
+    bridgeMessage = message;
     notifyListeners();
   }
 
   Future<void> _refreshAniInstalled() async {
-    final b = _bridge;
-    if (b == null) return;
-    _aniInstalled = (await b.extensions()).map((e) => Map<String, dynamic>.from(e)).toList();
+    if (_conn == null) return;
+    _aniInstalled = (await _use((b) => b.extensions())).map((e) => Map<String, dynamic>.from(e)).toList();
+    _store.writeLater('bridge-extensions', () => _aniInstalled);
   }
 
   // ------------------------------------------------------------ sources
@@ -123,13 +178,9 @@ class Extensions extends ChangeNotifier {
   Future<InkSource> source(String sourceId) async {
     if (sourceId.startsWith('ln:')) return ln.source(sourceId.substring(3));
     if (sourceId.startsWith('ani:')) {
-      final b = _bridge;
-      if (b == null) {
-        throw InkException('Anime sources need ink-bridge running.', hint: 'Start it from Settings → Anime extensions.');
-      }
       final ref = sources.firstWhere((s) => s.id == sourceId,
           orElse: () => throw InkException('This anime source is no longer installed.'));
-      return AniyomiSource(b, ref, baseUrl: ref.site);
+      return AniyomiSource(_bridge, ref, baseUrl: ref.site);
     }
     throw InkException('Unknown source $sourceId');
   }
@@ -199,9 +250,7 @@ class Extensions extends ChangeNotifier {
       if (l.kind == MediaKind.novel) {
         await ln.install(l);
       } else {
-        final b = _bridge;
-        if (b == null) throw InkException('Start ink-bridge to install anime extensions.');
-        await b.install(l.id, l.downloadUrl, l.iconUrl);
+        await _use((b) => b.install(l.id, l.downloadUrl, l.iconUrl));
         await _refreshAniInstalled();
       }
     } finally {
@@ -217,7 +266,7 @@ class Extensions extends ChangeNotifier {
       if (kind == MediaKind.novel) {
         await ln.uninstall(id);
       } else {
-        await _bridge?.uninstall(id);
+        await _use((b) => b.uninstall(id));
         await _refreshAniInstalled();
       }
     } finally {
