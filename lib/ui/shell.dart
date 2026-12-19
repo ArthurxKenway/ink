@@ -10,6 +10,8 @@ import '../browser/web_browser_screen.dart';
 import '../downloads/downloads_drawer.dart';
 import '../downloads/link_handler.dart';
 import '../downloads/local_download_engine.dart' show DownloadEngineState;
+import '../music/music_screen.dart';
+import '../music/now_playing_bar.dart';
 import '../news/news_screen.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
@@ -36,6 +38,7 @@ enum Destination {
   library('Library', Icons.video_library_rounded),
   games('Games', Icons.sports_esports_rounded),
   watch('Movies & TV', Icons.movie_rounded),
+  music('Music', Icons.library_music_rounded),
   feeds('News', Icons.newspaper_rounded),
   web('Web', Icons.public_rounded),
   browse('Browse', Icons.explore_rounded),
@@ -49,7 +52,7 @@ enum Destination {
   /// The places this device shows (games need the Windows app; the web preview shows them too).
   static List<Destination> get shown => [
         for (final d in values)
-          if ((d != games || App.games.supported || kIsWeb) && (d != web || webBrowserSupported)) d,
+          if ((d != games || App.games.supported || kIsWeb) && (d != web || webBrowserSupported) && (d != music || App.music.yt.supported)) d,
       ];
 }
 
@@ -178,6 +181,7 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
         Destination.library => const LibraryScreen(),
         Destination.games => const GamesScreen(),
         Destination.watch => const AddonsScreen(),
+        Destination.music => const MusicScreen(),
         Destination.feeds => const NewsScreen(),
         Destination.web => const WebBrowserScreen(),
         Destination.history => const HistoryScreen(),
@@ -279,6 +283,15 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
           child: Column(children: [
             SafeArea(bottom: false, child: _TopBar(current: current, onSelect: go, compact: compact, onSearch: _search)),
             Expanded(child: pages),
+            // Music keeps playing in every tab, with its player along the bottom.
+            NowPlayingBar(
+              compact: compact,
+              onOpenMusic: () => go(Destination.music),
+              onOpenQueue: () {
+                go(Destination.music);
+                MusicScreen.openQueue.value++;
+              },
+            ),
             if (compact) _BottomNav(current: current, onSelect: go) else const _HintBar(),
           ]),
         ),

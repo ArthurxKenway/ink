@@ -10,6 +10,9 @@ import '../feeds/feed_source_service.dart';
 import '../games/games.dart';
 import '../ln/ln_plugins.dart';
 import '../ln/ln_runtime.dart';
+import '../music/music_service.dart';
+import '../music/yt_dlp.dart';
+import '../music/yt_dlp_host.dart';
 import '../platform/platform.dart';
 import 'backup.dart';
 import 'extensions.dart';
@@ -37,6 +40,7 @@ class App {
   static late final FeedSourceService feeds;
   static late final FirstRunSetup firstRun;
   static late final AppUpdater appUpdater;
+  static late final MusicService music;
 
   /// The folder downloads go to.
   static String get downloadDir => settings.downloadDir ?? defaultDownloadDir();
@@ -56,6 +60,8 @@ class App {
     // Before anything saves: a new install has no settings file and no titles yet.
     final freshInstall = await store.readJson('settings') == null && library.all().isEmpty;
     lnRuntime = LnRuntime(http, store);
+    // Nothing runs until you open Music: yt-dlp and the player start on first use.
+    music = MusicService(store, YtDlp(YtDlpHostImpl()));
     extensions = Extensions(http, store, settings, LnPlugins(http, store, lnRuntime), createBridgeLauncher());
     updater = LibraryUpdater(library, extensions);
     backups = Backups(store, library, settings, games, addons, feeds)..start();

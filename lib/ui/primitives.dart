@@ -607,8 +607,9 @@ class _InkSearchFieldState extends State<InkSearchField> {
 }
 
 class InkTextField extends StatelessWidget {
-  const InkTextField({super.key, required this.controller, this.hint, this.mono = false, this.onSubmitted});
+  const InkTextField({super.key, required this.controller, this.hint, this.mono = false, this.onSubmitted, this.autofocus = false});
   final TextEditingController controller;
+  final bool autofocus;
   final String? hint;
   final bool mono;
   final ValueChanged<String>? onSubmitted;
@@ -620,6 +621,7 @@ class InkTextField extends StatelessWidget {
     final border = OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: p.hairline));
     return TextField(
       controller: controller,
+      autofocus: autofocus,
       style: style,
       cursorWidth: 1.5,
       cursorColor: p.seal,
