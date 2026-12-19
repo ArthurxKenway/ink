@@ -12,6 +12,7 @@ import '../ln/ln_plugins.dart';
 import '../ln/ln_runtime.dart';
 import '../music/music_service.dart';
 import '../music/yt_dlp.dart';
+import '../music/ytmusic.dart';
 import '../music/yt_dlp_host.dart';
 import '../platform/platform.dart';
 import 'backup.dart';
@@ -64,6 +65,7 @@ class App {
     music = MusicService(
       store,
       YtDlp(YtDlpHostImpl()),
+      ytm: YtMusic.http(http),
       io: MusicIo(fetch: (u) async {
         final r = await http.get('$u');
         return r.status == 200 ? r.decode() : null;

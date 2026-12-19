@@ -9,6 +9,7 @@ import 'package:ink/music/music_models.dart';
 import 'package:ink/music/music_service.dart';
 import 'package:ink/music/yt_dlp.dart';
 import 'package:ink/music/yt_dlp_host_io.dart' show parseSha256Sums;
+import 'package:ink/music/ytmusic.dart';
 import 'package:ink/platform/contracts.dart';
 
 String fixture(String name) => File('test/fixtures/music/$name').readAsStringSync();
@@ -752,6 +753,92 @@ void main() {
       expect(m.suggestions('daf'), contains('daft punk'));
       expect(m.suggestions('fleet'), contains('Fleetwood Mac'));
       expect(m.suggestions(''), ['daft punk']);
+    });
+  });
+
+  group('with YouTube Music search', () {
+    late _FakeHost host;
+    late MusicService m;
+    final calls = <String>[];
+    Map<String, dynamic> ytm(String name) => jsonDecode(fixture('ytm/$name.json')) as Map<String, dynamic>;
+
+    setUp(() async {
+      host = _FakeHost();
+      calls.clear();
+      m = MusicService(
+        Store(_MemKv()),
+        YtDlp(host),
+        audio: _FakeAudio.new,
+        ytm: YtMusic((endpoint, body, {query}) async {
+          final params = body['params'] as String?;
+          final id = body['browseId'] as String?;
+          if (endpoint == 'browse' && id == null) return <String, dynamic>{}; // no further pages
+          final what = switch (endpoint) {
+            'music/get_search_suggestions' => 'suggest',
+            'search' when query?['ctoken'] != null => 'search_songs_more',
+            'search' when params == null => 'search_all',
+            'search' when params!.startsWith('EgWKAQII') => 'search_songs',
+            'search' when params!.startsWith('EgWKAQIQ') => 'search_videos',
+            'search' when params!.startsWith('EgWKAQIg') => 'search_all',
+            'search' => 'search_all',
+            'browse' when id!.startsWith('UC') => 'artist',
+            'browse' when id!.startsWith('MPREb') => 'album',
+            'browse' => 'playlist',
+            _ => throw Exception('unexpected $endpoint'),
+          };
+          calls.add(what);
+          return ytm(what);
+        }),
+      );
+      await m.open();
+    });
+
+    test('a search shows the top result, songs, artists, albums, videos and playlists, without yt-dlp', () async {
+      final runs = host.runs.length;
+      await m.search('get lucky');
+      final r = m.results!;
+      expect((r.top as Track).id, '4D7u5KF7SP8');
+      expect(r.songs.length, greaterThanOrEqualTo(20));
+      expect(r.songs.first.album, 'Random Access Memories');
+      expect(r.artists.first.name, 'Daft Punk');
+      expect(r.albums, isNotEmpty);
+      expect(r.videos, isNotEmpty);
+      expect(r.playlists, isNotEmpty);
+      expect(host.runs.where((x) => x.contains('ytsearch20:get lucky') || x.any((a) => a.contains('search'))).length, 0, reason: 'yt-dlp didn’t search');
+      expect(host.runs.length - runs, lessThanOrEqualTo(8), reason: 'only stream look-ups for the first songs');
+
+      final before = r.songs.length;
+      m.setFilter(MusicFilter.songs);
+      await m.loadMore();
+      expect(r.songs.length, greaterThan(before + 10));
+      expect(r.songs.toSet().length, r.songs.length, reason: 'no song twice');
+
+      m.setFilter(MusicFilter.videos);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(r.videos.length, greaterThan(10));
+    });
+
+    test('artist pages come from YouTube Music, with all their songs', () async {
+      await m.search('get lucky');
+      final info = m.artist('Daft Punk');
+      for (var i = 0; i < 50 && info.loading; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(info.page, isNotNull);
+      expect(info.artist.id, 'UCRr1xG_2WIDs18a6cIiCxeA');
+      expect(info.popular.length, greaterThan(5), reason: 'the top five, then the rest from the all-songs playlist');
+      expect(info.albums.map((a) => a.title), contains('Random Access Memories'));
+      expect(calls, contains('artist'));
+    });
+
+    test('albums open from YouTube Music; suggestions mix yours with theirs', () async {
+      final al = await m.album(TrackList(id: 'MPREb_d4qo52OmMjS', title: 'Get Lucky'));
+      expect(al.tracks.single.id, '3Bizf3RNcEE');
+      expect(m.known('3Bizf3RNcEE'), same(al.tracks.single));
+      await m.search('daft punk');
+      final s = await m.suggest('daft pu');
+      expect(s.first, 'daft punk');
+      expect(s, contains('daft punk instant crush'));
     });
   });
 }

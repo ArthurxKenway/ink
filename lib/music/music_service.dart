@@ -11,6 +11,7 @@ import 'audio_out.dart';
 import 'local_scan.dart' as local;
 import 'music_models.dart';
 import 'yt_dlp.dart';
+import 'ytmusic.dart';
 
 enum MusicSetup { checking, needed, installing, ready, unsupported, failed }
 
@@ -36,7 +37,7 @@ class MusicIo {
   Future<void> deleteFile(String path) => delete?.call(path) ?? files.deleteQuietly(path);
 }
 
-/// What an artist page shows. yt-dlp can't open artist pages, so it's built from search.
+/// What an artist page shows: YouTube Music's page, or without it, what search finds.
 class ArtistInfo {
   ArtistInfo(this.artist);
   final Artist artist;
@@ -45,8 +46,12 @@ class ArtistInfo {
   bool loading = true;
   String? error;
 
+  /// YouTube Music's page for them (about, shelves, counts).
+  YtmArtist? page;
+
   /// Songs credited to this artist (songs whose artist isn't known yet are kept until it is).
   List<Track> get popular {
+    if (page != null) return songs;
     final n = artist.name.toLowerCase();
     return songs.where((t) => t.artist.isEmpty || t.artists.any((a) => a.toLowerCase() == n)).toList();
   }
@@ -54,10 +59,13 @@ class ArtistInfo {
 
 /// The Music tab: your library, search, and the queue that's playing.
 class MusicService extends ChangeNotifier {
-  MusicService(this._store, this.yt, {AudioOut Function()? audio, this.io = const MusicIo()}) : _makeAudio = audio ?? MpvAudioOut.new;
+  MusicService(this._store, this.yt, {AudioOut Function()? audio, this.io = const MusicIo(), this.ytm}) : _makeAudio = audio ?? MpvAudioOut.new;
 
   final Store _store;
   final YtDlp yt;
+
+  /// YouTube Music's own search and pages; without it, yt-dlp searches.
+  final YtMusic? ytm;
   final MusicIo io;
   final AudioOut Function() _makeAudio;
   AudioOut? _audioOut;
@@ -856,6 +864,26 @@ class MusicService extends ChangeNotifier {
   /// A playlist as an .m3u8 file, or as JSON Ink can open again.
   String exportPlaylist(TrackList l, {required bool json}) => json ? const JsonEncoder.withIndent('  ').convert(l.toJson()) : toM3u(l);
 
+  final Map<String, List<String>> _suggested = {};
+
+  /// What to suggest as you type: your own searches first, then YouTube Music's.
+  Future<List<String>> suggest(String q) async {
+    final mine = suggestions(q);
+    final s = q.trim().toLowerCase();
+    if (ytm == null || s.length < 2) return mine;
+    try {
+      final theirs = _suggested[s] ??= await ytm!.suggest(s);
+      final out = [...mine.take(3)];
+      for (final x in [...theirs, ...mine.skip(3)]) {
+        if (x.toLowerCase() != s && !out.any((o) => o.toLowerCase() == x.toLowerCase())) out.add(x);
+      }
+      if (_suggested.length > 200) _suggested.remove(_suggested.keys.first);
+      return out.take(10).toList();
+    } catch (_) {
+      return mine;
+    }
+  }
+
   /// Searches to suggest as you type: your recent searches, artists and songs you know.
   List<String> suggestions(String q) {
     final s = q.trim().toLowerCase();
@@ -1114,6 +1142,8 @@ class MusicService extends ChangeNotifier {
     if (recentSearches.length > 12) recentSearches.removeRange(12, recentSearches.length);
     _save();
     notifyListeners();
+    if (ytm != null && await _ytmSearch(q, gen)) return;
+    if (gen != _searchGen) return;
     // Songs first (what you most likely want); albums and playlists alongside.
     final others = Future.wait([_searchAlbums(q, gen), _searchPlaylists(q, gen, limit: 4)]);
     if (filter == MusicFilter.videos) unawaited(_searchVideos(q, gen));
@@ -1135,12 +1165,146 @@ class MusicService extends ChangeNotifier {
     await others;
   }
 
+  /// Searches YouTube Music: everything, and a full page of songs, together.
+  /// False when it couldn't (then yt-dlp searches instead).
+  Future<bool> _ytmSearch(String q, int gen) async {
+    final r = results!;
+    final songs = ytm!.search(q, filter: MusicFilter.songs);
+    final only = filter == MusicFilter.all || filter == MusicFilter.songs ? null : _ytmFilter(r, filter, gen);
+    try {
+      final all = await ytm!.search(q);
+      if (gen != _searchGen) return true;
+      r.top = switch (all.top) { final Track t => _canon(t), final o => o };
+      _addPage(r, MusicFilter.artists, all, more: false);
+      _addPage(r, MusicFilter.albums, all, more: false);
+      _addPage(r, MusicFilter.playlists, all, more: false);
+      _addPage(r, MusicFilter.videos, all, more: false);
+      _addPage(r, MusicFilter.songs, all, more: false);
+      searching = false;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Music: YouTube Music search: $e');
+      if (r.isEmpty) {
+        unawaited(songs.then((_) {}, onError: (_) {}));
+        return false;
+      }
+    }
+    try {
+      final s = await songs;
+      if (gen != _searchGen) return true;
+      // The song search's order is better; songs only "everything" found go after.
+      final rest = r.songs.toList();
+      r.songs.clear();
+      _addPage(r, MusicFilter.songs, s);
+      for (final t in rest) {
+        if (!r.songs.contains(t)) r.songs.add(t);
+      }
+      r.loaded.add(MusicFilter.songs);
+    } catch (e) {
+      debugPrint('Music: YouTube Music songs: $e');
+    }
+    await only;
+    if (gen == _searchGen) {
+      searching = false;
+      notifyListeners();
+    }
+    return true;
+  }
+
+  /// Adds a page of [f]'s kind to the results, leaving out what's there already.
+  void _addPage(MusicResults r, MusicFilter f, YtmPage page, {bool more = true}) {
+    switch (f) {
+      case MusicFilter.songs:
+        for (final t in page.songs) {
+          final c = _canon(t);
+          if (!r.songs.contains(c)) r.songs.add(c);
+        }
+      case MusicFilter.videos:
+        for (final t in page.videos) {
+          final c = _canon(t);
+          if (!r.videos.contains(c)) r.videos.add(c);
+        }
+      case MusicFilter.artists:
+        for (final a in page.artists) {
+          if (!r.found.any((x) => x.id == a.id)) r.found.add(a);
+        }
+      case MusicFilter.albums:
+        for (final l in page.albums) {
+          if (!r.albums.any((x) => x.id == l.id)) r.albums.add(_albums[l.id] ?? l);
+        }
+      case MusicFilter.playlists:
+        for (final l in page.playlists) {
+          if (!r.playlists.any((x) => x.id == l.id)) r.playlists.add(_albums[l.id] ?? l);
+        }
+      case MusicFilter.all:
+        break;
+    }
+    if (!more) return;
+    if (page.more != null) {
+      r.more[f] = page.more!;
+    } else {
+      r.more.remove(f);
+    }
+  }
+
+  /// The first page of one kind (YouTube Music's own playlists, then everyone's).
+  Future<void> _ytmFilter(MusicResults r, MusicFilter f, int gen) async {
+    if (r.loading.contains(f) || r.loaded.contains(f)) return;
+    r.loading.add(f);
+    notifyListeners();
+    try {
+      final first = await ytm!.search(r.query, filter: f);
+      if (gen != _searchGen) return;
+      _addPage(r, f, first);
+      if (f == MusicFilter.playlists) {
+        final community = await ytm!.search(r.query, params: YtMusic.communityPlaylists);
+        if (gen != _searchGen) return;
+        _addPage(r, f, community);
+      }
+    } catch (e) {
+      debugPrint('Music: YouTube Music ${f.name}: $e');
+    } finally {
+      r.loading.remove(f);
+      r.loaded.add(f);
+      if (gen == _searchGen) notifyListeners();
+    }
+  }
+
+  /// The next page of the kind you're looking at (as you scroll to the end).
+  Future<void> loadMore([MusicFilter? kind]) async {
+    final r = results;
+    final f = kind ?? filter;
+    final token = r?.more[f];
+    if (r == null || ytm == null || token == null || r.loading.contains(f)) return;
+    final gen = _searchGen;
+    r.loading.add(f);
+    notifyListeners();
+    try {
+      final page = await ytm!.more(token);
+      if (gen != _searchGen) return;
+      final before = r.songs.length + r.videos.length + r.albums.length + r.playlists.length + r.found.length;
+      _addPage(r, f, page);
+      final after = r.songs.length + r.videos.length + r.albums.length + r.playlists.length + r.found.length;
+      if (after == before) r.more.remove(f);
+    } catch (e) {
+      debugPrint('Music: more ${f.name}: $e');
+      r.more.remove(f);
+    } finally {
+      r.loading.remove(f);
+      if (gen == _searchGen) notifyListeners();
+    }
+  }
+
   /// Narrows the search; looks up that kind the first time it's picked.
   void setFilter(MusicFilter f) {
     filter = f;
     final r = results;
     notifyListeners();
     if (r == null) return;
+    if (ytm != null && f != MusicFilter.all && (r.top != null || r.found.isNotEmpty || r.loaded.contains(MusicFilter.songs))) {
+      if (f != MusicFilter.songs || !r.loaded.contains(f)) unawaited(_ytmFilter(r, f, _searchGen));
+      return;
+    }
     if (f == MusicFilter.videos && !r.loaded.contains(f) && !r.loading.contains(f)) unawaited(_searchVideos(r.query, _searchGen));
     if (f == MusicFilter.playlists && r.playlists.length <= 4 && !r.loading.contains(f)) {
       unawaited(_searchPlaylists(r.query, _searchGen, limit: 12, skip: r.playlists.length));
@@ -1217,7 +1381,17 @@ class MusicService extends ChangeNotifier {
   Future<TrackList> album(TrackList a) async {
     if (a.loaded) return a;
     final cached = _albums[a.id];
-    if (cached != null) return cached;
+    if (cached != null && cached.loaded) return cached;
+    if (ytm != null && (a.id.startsWith('MPREb') || a.id.startsWith('VL'))) {
+      final full = await ytm!.list(a.id);
+      for (var i = 0; i < full.tracks.length; i++) {
+        full.tracks[i] = _canon(full.tracks[i]);
+      }
+      if (full.tracks.isEmpty) throw InkException('This ${a.kind == TrackListKind.online ? 'playlist' : 'album'} has no songs that can play.');
+      if (full.title.isEmpty) full.title = a.title;
+      full.art ??= a.art;
+      return _albums[a.id] = full;
+    }
     final stream = a.kind == TrackListKind.online ? yt.playlists([a.id]) : yt.albums([a.id]);
     await for (final full in stream) {
       for (var i = 0; i < full.tracks.length; i++) {
@@ -1230,7 +1404,14 @@ class MusicService extends ChangeNotifier {
 
   /// Finds an album by name (for "Go to album" on a song that only knows its album's name).
   Future<TrackList?> findAlbum(Track t) async {
-    if (t.albumId != null && _albums[t.albumId] != null) return _albums[t.albumId];
+    if (t.albumId != null && _albums[t.albumId] != null && _albums[t.albumId]!.loaded) return _albums[t.albumId];
+    if (ytm != null && (t.albumId?.startsWith('MPREb') ?? false)) {
+      try {
+        return await album(TrackList(id: t.albumId!, title: t.album ?? '', subtitle: t.mainArtist));
+      } catch (e) {
+        debugPrint('Music: album: $e');
+      }
+    }
     final name = t.album;
     if (name == null) return null;
     final urls = await yt.searchAlbums('$name ${t.mainArtist}', limit: 3);
@@ -1254,6 +1435,11 @@ class MusicService extends ChangeNotifier {
     if (cached != null) return cached;
     final info = _artists[key] = ArtistInfo(Artist(name));
     unawaited(() async {
+      if (ytm != null && await _ytmArtist(info)) {
+        info.loading = false;
+        notifyListeners();
+        return;
+      }
       try {
         final songs = await yt.searchSongs(name, limit: 20);
         info.songs.addAll(songs.map(_canon));
@@ -1277,6 +1463,52 @@ class MusicService extends ChangeNotifier {
       notifyListeners();
     }());
     return info;
+  }
+
+  /// Fills [info] from the artist's YouTube Music page. False when it couldn't.
+  Future<bool> _ytmArtist(ArtistInfo info) async {
+    final name = info.artist.name;
+    final key = name.toLowerCase();
+    try {
+      var id = ytmArtistIds[key] ?? followed.where((a) => a == info.artist).firstOrNull?.id;
+      if (id == null) {
+        final found = await ytm!.search(name, filter: MusicFilter.artists);
+        id = (found.artists.where((a) => a.name.toLowerCase() == key).firstOrNull ?? found.artists.firstOrNull)?.id;
+      }
+      if (id == null) return false;
+      final page = await ytm!.artist(id);
+      info
+        ..page = page
+        ..artist.id = id
+        ..artist.art = page.artist.art ?? info.artist.art;
+      info.songs.addAll(page.top.map(_canon));
+      for (final l in page.albums) {
+        info.albums.add(_albums[l.id] ?? l);
+      }
+      // Remember their picture and channel for the artists you follow.
+      for (final a in followed) {
+        if (a == info.artist) {
+          a.id = id;
+          a.art = info.artist.art ?? a.art;
+        }
+      }
+      notifyListeners();
+      final all = page.allSongs;
+      if (all != null) {
+        try {
+          final l = await ytm!.list(all, pages: 1);
+          for (final t in l.tracks.map(_canon)) {
+            if (!info.songs.contains(t)) info.songs.add(t);
+          }
+        } catch (e) {
+          debugPrint('Music: all songs: $e');
+        }
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Music: YouTube Music artist: $e');
+      return false;
+    }
   }
 
   /// The YouTube song for [t]: itself, or for a file of yours, the song it is.

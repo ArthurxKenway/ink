@@ -15,6 +15,7 @@ import 'mini_player.dart';
 import 'music_models.dart';
 import 'music_service.dart';
 import 'music_widgets.dart';
+import 'ytmusic.dart' show YtmShelf;
 
 part 'music_home.dart';
 part 'music_search.dart';
@@ -483,7 +484,7 @@ class _NavBar extends StatelessWidget {
           child: RawAutocomplete<String>(
             textEditingController: query,
             focusNode: queryFocus,
-            optionsBuilder: (v) => App.music.suggestions(v.text),
+            optionsBuilder: (v) => App.music.suggest(v.text),
             onSelected: onSearch,
             fieldViewBuilder: (context, c, f, submit) => InkSearchField(
               hint: 'What do you want to play?',

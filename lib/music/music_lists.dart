@@ -184,7 +184,7 @@ class _ListViewState extends State<_ListView> {
     final mine = list.mine && widget.special == null;
     final kind = switch (list.kind) {
       _ when widget.special == 'top' => 'Playlist',
-      TrackListKind.album => 'Album',
+      TrackListKind.album => list.note?.split(' · ').first ?? 'Album',
       TrackListKind.mix => 'Radio',
       _ => 'Playlist',
     };
@@ -418,6 +418,7 @@ class _ArtistViewState extends State<_ArtistView> {
     final p = context.ink;
     final m = App.music;
     final info = m.artist(widget.name);
+    if (info.page != null) return _YtmArtistView(key: ValueKey(info.artist.id), info: info);
     final a = info.artist;
     final popular = info.popular;
     final shown = popular.take(_more ? 10 : 5).toList();
@@ -520,6 +521,219 @@ class _ArtistViewState extends State<_ArtistView> {
           ],
           const SizedBox(height: Gap.xl),
           _AlsoLike(name: a.name),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// An artist's YouTube Music page: their picture across the top, top songs, then
+/// each of the page's shelves (albums, singles, videos, playlists, similar artists).
+class _YtmArtistView extends StatefulWidget {
+  const _YtmArtistView({super.key, required this.info});
+  final ArtistInfo info;
+  @override
+  State<_YtmArtistView> createState() => _YtmArtistViewState();
+}
+
+class _YtmArtistViewState extends State<_YtmArtistView> {
+  bool _allSongs = false, _fullAbout = false;
+  Color? _tint;
+
+  @override
+  void initState() {
+    super.initState();
+    final art = widget.info.artist.art;
+    if (art != null) artColor(art).then((c) => mounted ? setState(() => _tint = c) : null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    final m = App.music;
+    final info = widget.info;
+    final page = info.page!;
+    final a = info.artist;
+    final songs = info.songs;
+    final shown = songs.take(_allSongs ? 50 : 5).toList();
+    final following = m.isFollowing(a.name);
+    final playingThis = m.playingFrom == a.name && m.current != null;
+    final yourPlays = m.topTracks.where((t) => t.artists.any((x) => x.toLowerCase() == a.name.toLowerCase())).toList();
+    final tint = _tint ?? p.raised;
+    final stats = [
+      if (page.audience != null) page.audience!,
+      if (page.subscribers != null) '${page.subscribers} subscribers',
+      if (yourPlays.isNotEmpty) 'You’ve played ${songCount(yourPlays.length)}',
+    ].join(' · ');
+
+    Widget hero(BoxConstraints c) {
+      final h = (c.maxWidth * .36).clamp(260.0, 420.0);
+      return SizedBox(
+        height: h,
+        child: Stack(fit: StackFit.expand, children: [
+          if (page.banner != null)
+            Image.network(page.banner!, fit: BoxFit.cover, alignment: const Alignment(0, -.4), cacheWidth: 1600, errorBuilder: (_, _, _) => ColoredBox(color: tint))
+          else
+            DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [tint, p.surface]))),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0, .45, 1],
+                colors: [Colors.black.withValues(alpha: .05), Colors.black.withValues(alpha: .25), p.surface],
+              ),
+            ),
+          ),
+          Positioned(
+            left: Gap.xl,
+            right: Gap.xl,
+            bottom: Gap.lg,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(Icons.verified_rounded, size: 18, color: Colors.lightBlueAccent.shade100),
+                const SizedBox(width: 6),
+                Text('Artist', style: InkType.label(Colors.white).copyWith(fontWeight: FontWeight.w600)),
+              ]),
+              const SizedBox(height: Gap.sm),
+              Text(
+                a.name,
+                style: InkType.display(Colors.white, size: c.maxWidth < 700 ? 44 : (a.name.length > 20 ? 52 : 76)).copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -1.5,
+                  shadows: [Shadow(color: Colors.black.withValues(alpha: .4), blurRadius: 18)],
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (stats.isNotEmpty) ...[
+                const SizedBox(height: Gap.sm),
+                Text(stats, style: InkType.label(Colors.white.withValues(alpha: .85))),
+              ],
+            ]),
+          ),
+        ]),
+      );
+    }
+
+    Widget shelf(YtmShelf s) {
+      final videos = s.items.whereType<Track>().toList();
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const SizedBox(height: Gap.xl),
+        RowTitle(s.title),
+        CardRow(
+          height: videos.isNotEmpty && videos.length == s.items.length ? 262 : 252,
+          children: [
+            for (final i in s.items)
+              switch (i) {
+                final Track t => VideoCard(t: t, onPlay: () => m.playList(videos, start: videos.indexOf(t), from: a.name)),
+                final TrackList l => ListCard(list: l),
+                final Artist x => ArtistCard(artist: x),
+                _ => const SizedBox.shrink(),
+              },
+          ],
+        ),
+      ]);
+    }
+
+    return CustomScrollView(slivers: [
+      SliverToBoxAdapter(child: LayoutBuilder(builder: (context, c) => hero(c))),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, Gap.md),
+          child: Row(children: [
+            PlayCircle(
+              size: 56,
+              playing: playingThis && m.playing,
+              onTap: songs.isEmpty ? null : (playingThis ? m.toggle : () => m.playList(songs, from: a.name)),
+            ),
+            const SizedBox(width: Gap.lg),
+            InkIconButton(
+              icon: Icons.shuffle_rounded,
+              tooltip: 'Shuffle play',
+              size: 40,
+              onPressed: songs.isEmpty
+                  ? null
+                  : () {
+                      if (!m.shuffle) m.toggleShuffle();
+                      m.playList(songs, start: DateTime.now().microsecond % songs.length, from: a.name);
+                    },
+            ),
+            const SizedBox(width: Gap.sm),
+            InkButton(
+              label: following ? 'Following' : 'Follow',
+              style: following ? InkButtonStyle.primary : InkButtonStyle.secondary,
+              dense: true,
+              onPressed: () => m.toggleFollow(Artist(a.name, art: a.art, id: a.id)),
+            ),
+            const SizedBox(width: Gap.sm),
+            InkButton(label: 'Artist radio', icon: Icons.sensors_rounded, style: InkButtonStyle.ghost, dense: true, onPressed: () => startArtistRadio(context, a)),
+            const SizedBox(width: Gap.sm),
+            if (songs.isNotEmpty)
+              InkIconButton(
+                icon: Icons.download_for_offline_outlined,
+                tooltip: 'Download top songs',
+                size: 36,
+                onPressed: () {
+                  m.download(songs.take(10));
+                  toast(context, 'Downloading top songs by ${a.name}');
+                },
+              ),
+          ]),
+        ),
+      ),
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, Gap.xxl),
+        sliver: SliverList.list(children: [
+          const RowTitle('Top songs'),
+          const SizedBox(height: Gap.sm),
+          for (final (i, t) in shown.indexed) TrackRow(t: t, index: i, showAlbum: true, showCount: true, onPlay: () => m.playList(songs, start: i, from: a.name)),
+          if (songs.length > 5)
+            Padding(
+              padding: const EdgeInsets.only(top: Gap.sm, left: Gap.md),
+              child: MusicLink(
+                text: _allSongs ? 'Show less' : 'Show all ${songs.length > 50 ? '50' : songs.length} songs',
+                style: InkType.label(p.inkMuted).copyWith(fontWeight: FontWeight.w700),
+                onTap: () => setState(() => _allSongs = !_allSongs),
+              ),
+            ),
+          if (yourPlays.isNotEmpty) ...[
+            const SizedBox(height: Gap.xl),
+            const RowTitle('Your favourites'),
+            const SizedBox(height: 2),
+            Text('Your most played songs by ${a.name}', style: InkType.caption(p.inkMuted)),
+            const SizedBox(height: Gap.sm),
+            for (final (i, t) in yourPlays.take(5).indexed) TrackRow(t: t, index: i, showAlbum: true, plays: m.plays(t), onPlay: () => m.playList(yourPlays, start: i, from: a.name)),
+          ],
+          for (final s in page.shelves) shelf(s),
+          if (page.about.isNotEmpty) ...[
+            const SizedBox(height: Gap.xxl),
+            const RowTitle('About'),
+            const SizedBox(height: Gap.md),
+            Container(
+              constraints: const BoxConstraints(maxWidth: 820),
+              padding: const EdgeInsets.all(Gap.xl),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color.lerp(p.raised, tint, .35)!, p.raised]),
+              ),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                MusicArt(url: a.art, size: 96, round: true, icon: Icons.person_rounded),
+                const SizedBox(width: Gap.xl),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (page.audience != null) Text(page.audience!, style: InkType.heading(p.ink, size: 18).copyWith(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: Gap.sm),
+                    Text(page.about, style: InkType.body(p.inkMuted), maxLines: _fullAbout ? null : 4, overflow: _fullAbout ? null : TextOverflow.ellipsis),
+                    if (page.about.length > 280) ...[
+                      const SizedBox(height: Gap.sm),
+                      MusicLink(text: _fullAbout ? 'Show less' : 'Read more', style: InkType.label(p.ink).copyWith(fontWeight: FontWeight.w700), onTap: () => setState(() => _fullAbout = !_fullAbout)),
+                    ],
+                  ]),
+                ),
+              ]),
+            ),
+          ],
         ]),
       ),
     ]);

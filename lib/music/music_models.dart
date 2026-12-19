@@ -27,6 +27,15 @@ class Track {
   int? trackNo;
   String? _art;
 
+  /// "1.9B plays", from YouTube Music (not kept).
+  String? plays;
+
+  /// Marked explicit on YouTube Music.
+  bool explicit = false;
+
+  /// A music video rather than the song itself (not kept).
+  bool video = false;
+
   /// A file on this computer rather than a song on YouTube.
   bool get isLocal => id.startsWith('file:');
   String? get path => isLocal ? id.substring(5) : null;
@@ -55,6 +64,7 @@ class Track {
         if (year != null) 'year': year,
         if (trackNo != null) 'no': trackNo,
         if (_art != null) 'art': _art,
+        if (explicit) 'e': true,
       };
 
   static Track? fromJson(Object? j) {
@@ -70,7 +80,7 @@ class Track {
       year: j['year'] is int ? j['year'] : null,
       trackNo: j['no'] is int ? j['no'] : null,
       art: j['art'] is String ? j['art'] : null,
-    );
+    )..explicit = j['e'] == true;
   }
 
   /// Takes the details [other] knows that this one doesn't.
@@ -84,6 +94,8 @@ class Track {
     year = other.year ?? year;
     trackNo = other.trackNo ?? trackNo;
     if (other.hasArt) art = other.art;
+    plays = other.plays ?? plays;
+    explicit = explicit || other.explicit;
   }
 
   @override
@@ -119,6 +131,9 @@ class TrackList {
   String description;
   bool pinned;
 
+  /// "Single · 2022" or "50 songs", from YouTube Music.
+  String? note;
+
   /// When it was made or saved to your library.
   DateTime saved;
 
@@ -149,6 +164,7 @@ class TrackList {
         if (art != null) 'art': art,
         'kind': kind.name,
         if (description.isNotEmpty) 'description': description,
+        if (note != null) 'note': note,
         if (pinned) 'pinned': true,
         'saved': saved.millisecondsSinceEpoch,
         if (played != null) 'played': played!.millisecondsSinceEpoch,
@@ -173,7 +189,9 @@ class TrackList {
           for (final e in (j['added'] as Map).entries)
             if (e.value is int) '${e.key}': e.value as int,
       },
-    )..played = j['played'] is int ? DateTime.fromMillisecondsSinceEpoch(j['played']) : null;
+    )
+      ..played = j['played'] is int ? DateTime.fromMillisecondsSinceEpoch(j['played']) : null
+      ..note = j['note'] is String ? j['note'] : null;
   }
 }
 
@@ -181,15 +199,20 @@ class TrackList {
 /// made on YouTube or YouTube Music. mix: a radio of similar songs.
 enum TrackListKind { album, playlist, online, mix }
 
-/// An artist. yt-dlp can't open artist pages, so Ink builds them from search.
+/// An artist. [id] is their YouTube Music channel, when known.
 class Artist {
-  Artist(this.name, {this.art});
+  Artist(this.name, {this.art, this.id});
   final String name;
   String? art;
+  String? id;
 
-  Map<String, dynamic> toJson() => {'name': name, if (art != null) 'art': art};
-  static Artist? fromJson(Object? j) =>
-      j is Map && j['name'] is String ? Artist(j['name'], art: j['art'] is String ? j['art'] : null) : null;
+  /// "75.3M monthly audience", from YouTube Music (not kept).
+  String? note;
+
+  Map<String, dynamic> toJson() => {'name': name, if (art != null) 'art': art, if (id != null) 'id': id};
+  static Artist? fromJson(Object? j) => j is Map && j['name'] is String
+      ? Artist(j['name'], art: j['art'] is String ? j['art'] : null, id: j['id'] is String ? j['id'] : null)
+      : null;
 
   @override
   bool operator ==(Object other) => other is Artist && other.name.toLowerCase() == name.toLowerCase();
@@ -221,12 +244,22 @@ class MusicResults {
   final List<TrackList> playlists = [];
   final List<Track> videos = [];
 
+  /// YouTube Music's top result: a [Track], [Artist] or [TrackList].
+  Object? top;
+
+  /// Artists YouTube Music found (else they're gathered from the songs).
+  final List<Artist> found = [];
+
+  /// Where each kind's next page starts.
+  final Map<MusicFilter, String> more = {};
+
   /// Which kinds have been looked up (each filter is searched the first time it's picked).
   final Set<MusicFilter> loaded = {};
   final Set<MusicFilter> loading = {};
 
   /// Artists, from the songs found: the artist named like the search first.
   List<Artist> get artists {
+    if (found.isNotEmpty) return found;
     final out = <Artist>[];
     for (final t in songs) {
       for (final a in t.artists) {

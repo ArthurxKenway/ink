@@ -396,12 +396,98 @@ class ListCard extends StatelessWidget {
       art: ListArt(list: list),
       title: list.title,
       subtitle: [
-        if (year != null && list.kind == TrackListKind.album) '$year',
-        list.subtitle.isEmpty ? kind : (list.kind == TrackListKind.online ? 'By ${list.subtitle}' : list.subtitle),
-      ].join(' · '),
+        if (list.note != null && list.note!.isNotEmpty) list.note! else if (year != null && list.kind == TrackListKind.album) '$year',
+        list.subtitle.isEmpty ? (list.note == null ? kind : '') : (list.kind == TrackListKind.online ? 'By ${list.subtitle}' : list.subtitle),
+      ].where((x) => x.isNotEmpty).join(' · '),
       onTap: () => MusicNav.openList(list),
       onPlay: list.tracks.isEmpty ? null : () => m.playList(list.tracks, list: list),
       onMenu: (at) => showListMenu(context, at, list),
+    );
+  }
+}
+
+/// The little "E" on explicit songs.
+class ExplicitBadge extends StatelessWidget {
+  const ExplicitBadge({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return Tooltip(
+      message: 'Explicit',
+      child: Container(
+        width: 15,
+        height: 15,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: p.inkMuted.withValues(alpha: .8), borderRadius: BorderRadius.circular(3)),
+        child: Text('E', style: TextStyle(color: p.canvas, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1)),
+      ),
+    );
+  }
+}
+
+/// A wide card for a music video.
+class VideoCard extends StatelessWidget {
+  const VideoCard({super.key, required this.t, required this.onPlay, this.width = 300});
+  final Track t;
+  final VoidCallback onPlay;
+  final double? width;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    final m = App.music;
+    return Hover(
+      onTap: onPlay,
+      onMenu: (at) => showTrackMenu(context, at, t),
+      ring: 8,
+      cursor: SystemMouseCursors.click,
+      builder: (context, h) => GestureDetector(
+        onTap: onPlay,
+        onSecondaryTapUp: (d) => showTrackMenu(context, d.globalPosition, t),
+        child: Container(
+          width: width,
+          padding: const EdgeInsets.all(Gap.md),
+          decoration: BoxDecoration(color: h ? p.raised : null, borderRadius: BorderRadius.circular(10)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(fit: StackFit.expand, children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.network(
+                    'https://i.ytimg.com/vi/${t.id}/hqdefault.jpg',
+                    fit: BoxFit.cover,
+                    cacheWidth: 480,
+                    errorBuilder: (_, _, _) => MusicArt(url: t.art, icon: Icons.music_video_rounded),
+                  ),
+                ),
+                if (t.duration != null)
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: .75), borderRadius: BorderRadius.circular(4)),
+                      child: Text(formatDuration(t.duration), style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                Positioned(
+                  left: 8,
+                  bottom: 8,
+                  child: AnimatedOpacity(
+                    opacity: h || m.current == t ? 1 : 0,
+                    duration: const Duration(milliseconds: 150),
+                    child: PlayCircle(onTap: m.current == t ? m.toggle : onPlay, playing: m.current == t && m.playing, size: 40),
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: Gap.sm),
+            Text(t.title, style: InkType.label(m.current == t ? p.seal : p.ink).copyWith(fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 3),
+            Text([if (t.artist.isNotEmpty) t.artist, ?t.plays].join(' · '), style: InkType.caption(p.inkMuted), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -417,7 +503,7 @@ class ArtistCard extends StatelessWidget {
         round: true,
         art: MusicArt(url: artist.art, round: true, icon: Icons.person_rounded),
         title: artist.name,
-        subtitle: 'Artist',
+        subtitle: artist.note == null ? 'Artist' : 'Artist · ${artist.note!.replaceFirst(' monthly audience', ' listeners')}',
         onTap: () => MusicNav.openArtist(artist.name),
         onPlay: () => startArtistRadio(context, artist),
       );
@@ -519,6 +605,7 @@ class TrackRow extends StatelessWidget {
     this.dragHandle,
     this.trailing,
     this.plays,
+    this.showCount = false,
   });
   final Track t;
   final int index;
@@ -535,6 +622,9 @@ class TrackRow extends StatelessWidget {
 
   /// Play count column (artist pages).
   final int? plays;
+
+  /// YouTube Music's play count ("1.9B plays") in its own column.
+  final bool showCount;
 
   @override
   Widget build(BuildContext context) {
@@ -598,6 +688,7 @@ class TrackRow extends StatelessWidget {
                 ]),
                 const SizedBox(height: 2),
                 Row(children: [
+                  if (t.explicit) ...[const ExplicitBadge(), const SizedBox(width: 5)],
                   if (m.isDownloaded(t)) ...[
                     Tooltip(message: 'Downloaded', child: Icon(Icons.arrow_circle_down_rounded, size: 14, color: p.seal)),
                     const SizedBox(width: 4),
@@ -613,6 +704,8 @@ class TrackRow extends StatelessWidget {
                 ]),
               ]),
             ),
+            if (showCount && plays == null && !compact)
+              Expanded(flex: 2, child: Text(t.plays ?? '', style: InkType.caption(p.inkMuted), maxLines: 1, overflow: TextOverflow.ellipsis)),
             if (plays != null && !compact)
               Expanded(flex: 2, child: Text(plays == 0 ? '' : (plays == 1 ? '1 play' : '$plays plays'), style: InkType.caption(p.inkMuted))),
             if (showAlbum && !compact)
