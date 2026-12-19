@@ -151,6 +151,72 @@ extension's change listener before saving, like the Android settings screen.
 - `POST /cookies` from the spec's "future" note is not implemented; the cookie jar
   (`AndroidCookieJar.add`) is ready for it.
 
+## IReader novel extensions
+
+IReader extensions are Android APKs built against IReader's
+[source-api](https://github.com/IReaderorg/IReader/tree/master/source-api), which uses Ktor
+for HTTP. The bridge loads them the way IReader's own desktop app does
+(`DesktopCatalogLoader`): the manifest declares the `ireader` feature and a
+`source.class` (plus `source.nsfw`), dex2jar converts the APK, and the class is created
+with an `ireader.core.source.Dependencies` argument.
+
+- The API comes from `io.github.ireaderorg:source-api-desktop` on Maven Central, used
+  unmodified. Only its `ireader.*` classes are kept (`ireaderApiJar` in `build.gradle.kts`):
+  the jar also holds IReader's own copies of Mihon classes, which would clash with the bridge's.
+- Its Cloudflare-bypass, FlareSolverr and fingerprint-evasion classes, and the classes that
+  use them, are left out. `Dependencies.httpClients` is Ink's own (`IReaderRuntime.kt`): Ktor
+  on the bridge's OkHttp client (shared cookies, Private DNS, split TLS), with IReader's no-op
+  bypass handler. `ireader.core.http.BrowserEngine` is replaced by a plain HTTP fetch that runs
+  no scripts. Sources that need a real browser fail like any blocked request.
+- Each extension's settings go in `preferences.json` in its folder.
+- Routes: `GET /novel/{id}/popular|latest|filters`, `POST /novel/{id}/search|details|chapters|content`.
+  Popular and latest are IReader's first and second listing. Search puts the words in the
+  source's title filter. `content` returns the chapter as HTML: one paragraph per text page.
+
+## Shosetsu novel extensions
+
+Shosetsu extensions are Lua scripts, so they need no APK conversion. Ink lists them from
+a user-added repository's `index.json` (scripts at `src/<lang>/<fileName>.lua`, shared
+libraries at `lib/<name>.lua`) and asks the bridge to install one with
+`POST /shosetsu/install`; the bridge keeps the script under `<data>/shosetsu/ext/<id>/`.
+`GET /shosetsu` lists the installed ones, and `DELETE /shosetsu/<id>` removes one.
+
+- Scripts run in [LuaJ](https://github.com/luaj/luaj) (Lua 5.2), one Lua state per extension,
+  loaded on first use. `os.execute`, `io`-style file access, `dofile`/`loadfile` and
+  `package.loadlib` are removed.
+- The API extensions call is reimplemented from Shosetsu's documented extension interface;
+  no Shosetsu code is copied. Kotlin (`shosetsu/ShosetsuRuntime.kt`) provides `GET`, `POST`,
+  `Request`, `HeadersBuilder`, `FormBodyBuilder`, `RequestBody`, `MediaType`, the `DEFAULT_*`
+  values, `Document`/`GETDocument`/`POSTDocument` (jsoup, called directly from Lua),
+  `pageOfElem` and `Require`. That last one fetches `lib/<name>.lua` from the
+  extension's repository once and caches it; installing refreshes the cache.
+  `src/main/resources/shosetsu/prelude.lua` holds the rest: `Novel`, `NovelInfo`,
+  `NovelChapter` (tables that also accept `setX`/`getX` calls), `Listing`, `NovelStatus`,
+  `ChapterType`, the filters, `QUERY`/`PAGE`, `KEY_NOVEL_URL`/`KEY_CHAPTER_URL`, `map`, `filter`,
+  `first`, `flatten`, `map2flat`, `AsList`, `pipeline`, `qs` and `Log`.
+- Calls: `/shosetsu/<id>/popular|latest?page=`, `POST search` (`query`, `page`, `filters` in the
+  same JSON shape as Aniyomi filters), `GET filters`, `POST details` and `POST passage` with a
+  `link`. Popular is the first listing; latest is the one named "latest"/"new", or the second.
+  Chapters come back in reading order, sorted by the extension's `order`. Passages are returned
+  as HTML: plain text and Markdown are converted, and EPUB/PDF chapters are reported as not
+  supported.
+- Not supported: extension settings (`settings`/`updateSetting`), and anything behind a bot
+  check (`hasCloudFlare` is ignored; the bridge never bypasses one).
+
+## Add-ons
+
+ink-bridge can load separately distributed add-ons that bring other kinds of extensions:
+jars in `addons/` next to `ink-bridge.jar`, in `<data dir>/addons/`, or listed in `INK_BRIDGE_ADDONS`
+(path-separated), declared with `META-INF/services/app.ink.bridge.spi.BridgeAddon`. The interface
+([`spi/BridgeAddon.kt`](src/main/kotlin/app/ink/bridge/spi/BridgeAddon.kt)) passes only plain Java
+types and JSON text. Each add-on gets its own class loader that shares only the JDK, the Kotlin standard library,
+that interface and the Android compat layer. Its extensions appear in `GET /extensions`, `POST /extensions/install`
+with `"type": "<add-on id>"` goes to it, and its sources answer `/sources/{id}/…`. `GET /health` lists loaded add-ons.
+
+The one add-on so far is [ink-cloudstream](addons/cloudstream/README.md), for Cloudstream plugins. It is
+**GPL-3.0** because it links the Cloudstream library, so it's built and shipped on its own and not
+bundled into `ink-bridge.jar`.
+
 ## Licenses
 
 ink-bridge reuses code and libraries under these licenses, all compatible with
@@ -161,19 +227,23 @@ shipping it inside a closed or open application, as long as the notices travel w
 |---|---|---|
 | [Aniyomi](https://github.com/aniyomiorg/aniyomi) `source-api`, `core/common` network classes | **Copied and modified** into `src/main/kotlin/eu/kanade/tachiyomi/**` and `mihon/…`; each file has a header saying so and what changed | Apache-2.0 ([text](licenses/Apache-2.0.txt)) |
 | [aniyomiorg/extensions-lib](https://github.com/aniyomiorg/extensions-lib) | API reference only (signatures the Android stubs must match); no code copied | Apache-2.0 |
+| [IReader](https://github.com/IReaderorg/IReader) `source-api-desktop` | Library, unmodified files; some classes left out of the jar (see above) | MPL-2.0 ([text](licenses/MPL-2.0.txt)): file-level copyleft; its source is at the link |
 | [Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server) | Technique only (APK → dex2jar → class loader); no code copied | MPL-2.0 |
 | [dex2jar](https://github.com/ThexXTURBOXx/dex2jar) (`de.femtopedia.dex2jar`), with ASM | Library | Apache-2.0 (ASM: BSD-3-Clause) |
 | [apk-parser](https://github.com/hsiafan/apk-parser) | Library | BSD-2-Clause |
 | [Injekt](https://github.com/kohesive/injekt) | Library | MIT |
 | OkHttp, Okio, RxJava 1, Kotlin stdlib, kotlinx.coroutines, kotlinx.serialization | Library | Apache-2.0 |
 | [jsoup](https://jsoup.org) | Library | MIT |
+| Ktor client, kotlinx-datetime, [ksoup](https://github.com/fleeksoft/ksoup), [Kermit](https://github.com/touchlab/Kermit), [Koin](https://github.com/InsertKoinIO/koin), Gson | Libraries IReader extensions use | Apache-2.0 |
 | [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd) | Library | BSD-3-Clause |
 | [JSON-java](https://github.com/stleary/JSON-java) (org.json) | Library | Public Domain |
-| [Rhino](https://github.com/mozilla/rhino) | Library, unmodified (backs the QuickJs shim) | MPL-2.0: file-level copyleft; shipping the unmodified jar only requires pointing to its source |
+| [LuaJ](https://github.com/luaj/luaj) | Library (runs Shosetsu extensions) | MIT |
+| [Shosetsu](https://gitlab.com/shosetsuorg) extension API | API reference only (the names and shapes extensions call); no code copied | GPL-3.0 |
+| [Rhino](https://github.com/mozilla/rhino) | Library, unmodified (backs the QuickJs shim) | MPL-2.0 ([text](licenses/MPL-2.0.txt)): file-level copyleft; shipping the unmodified jar only requires pointing to its source |
 | Gradle wrapper | Build | Apache-2.0 |
 
 Everything under `src/main/java/android*`, `src/main/java/app/ink`,
-`src/main/kotlin/app/**` and the files in `eu/kanade/tachiyomi` without an Aniyomi
+`src/main/kotlin/app/**`, `src/main/kotlin/ireader/**` and the files in `eu/kanade/tachiyomi` without an Aniyomi
 header was written for ink-bridge.
 
 Extensions are downloaded by the user from repositories they add; ink-bridge does

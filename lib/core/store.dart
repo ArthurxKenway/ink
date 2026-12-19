@@ -120,6 +120,15 @@ class Settings extends ChangeNotifier {
   /// Mihon / Tachiyomi manga extension repositories (index.min.json).
   List<String> mangaRepos = [];
 
+  /// IReader novel extension repositories (index.min.json), run by ink-bridge next to LNReader plugins.
+  List<String> ireaderRepos = [];
+
+  /// Shosetsu novel extension repositories (index.json), whose Lua scripts ink-bridge runs.
+  List<String> shosetsuRepos = [];
+
+  /// Cloudstream plugin repositories (repo.json or plugins.json), run by the ink-cloudstream add-on of ink-bridge.
+  List<String> cloudstreamRepos = [];
+
   List<String> reposFor(MediaKind k) => switch (k) { MediaKind.novel => lnRepos, MediaKind.anime => aniRepos, MediaKind.manga => mangaRepos };
   bool showNsfw = false;
   Set<String> languages = {'English'};
@@ -200,6 +209,9 @@ class Settings extends ChangeNotifier {
     lnRepos = List<String>.from(j['lnRepos'] ?? lnRepos);
     aniRepos = List<String>.from(j['aniRepos'] ?? aniRepos);
     mangaRepos = List<String>.from(j['mangaRepos'] ?? mangaRepos);
+    ireaderRepos = List<String>.from(j['ireaderRepos'] ?? ireaderRepos);
+    cloudstreamRepos = List<String>.from(j['cloudstreamRepos'] ?? cloudstreamRepos);
+    shosetsuRepos = List<String>.from(j['shosetsuRepos'] ?? shosetsuRepos);
     showNsfw = j['showNsfw'] ?? false;
     languages = Set<String>.from(j['languages'] ?? languages);
     javaPath = j['javaPath'];
@@ -246,6 +258,9 @@ class Settings extends ChangeNotifier {
           'lnRepos': lnRepos,
           'aniRepos': aniRepos,
           'mangaRepos': mangaRepos,
+          'ireaderRepos': ireaderRepos,
+          'cloudstreamRepos': cloudstreamRepos,
+          'shosetsuRepos': shosetsuRepos,
           'showNsfw': showNsfw,
           'languages': languages.toList(),
           'javaPath': javaPath,

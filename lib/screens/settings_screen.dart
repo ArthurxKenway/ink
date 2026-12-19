@@ -16,6 +16,7 @@ import '../core/mal.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../core/store.dart';
+import '../ln/shosetsu.dart';
 import '../platform/platform.dart';
 import 'onboarding_screen.dart' show cleanName;
 import '../theme/ink_theme.dart';
@@ -47,13 +48,23 @@ class SettingsScreen extends StatelessWidget {
           _Section(title: 'Appearance', child: _Appearance()),
           _Section(
             title: 'Novel extensions',
-            description: 'LNReader plugins. Ink runs them unmodified in an embedded JavaScript engine, so any LNReader repository works.',
-            child: _Repos(kind: MediaKind.novel),
+            description: 'LNReader plugins. Ink runs them unmodified in an embedded JavaScript engine, so any LNReader repository works. IReader extensions work too: they are Android packages, so they run in ink-bridge like the anime and manga ones. So do Shosetsu extensions, Lua scripts that ink-bridge runs.',
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _Repos(kind: MediaKind.novel),
+              if (!kIsWeb) ...[SizedBox(height: Gap.xl), _Repos(kind: MediaKind.novel, ireader: true)],
+              if (!kIsWeb) ...[SizedBox(height: Gap.xl), _Repos(kind: MediaKind.novel, shosetsu: true)],
+            ]),
           ),
           _Section(
             title: 'Anime extensions',
             description: 'Aniyomi extensions are Android packages. Ink runs them in ink-bridge, a small Java process it starts and stops for you.',
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_Bridge(), SizedBox(height: Gap.xl), _Repos(kind: MediaKind.anime)]),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _Bridge(),
+              SizedBox(height: Gap.xl),
+              _Repos(kind: MediaKind.anime),
+              SizedBox(height: Gap.xl),
+              _Repos(kind: MediaKind.anime, cloudstream: true),
+            ]),
           ),
           _Section(
             title: 'Manga extensions',
@@ -538,8 +549,17 @@ class _Content extends StatelessWidget {
 }
 
 class _Repos extends StatefulWidget {
-  const _Repos({required this.kind});
+  const _Repos({required this.kind, this.ireader = false, this.cloudstream = false, this.shosetsu = false});
   final MediaKind kind;
+
+  /// The Cloudstream plugin repositories (repo.json / plugins.json) instead of the Aniyomi ones.
+  final bool cloudstream;
+
+  /// The IReader repositories (index.min.json) instead of the LNReader ones.
+  final bool ireader;
+
+  /// The Shosetsu repositories (index.json) instead of the LNReader ones.
+  final bool shosetsu;
   @override
   State<_Repos> createState() => _ReposState();
 }
@@ -553,14 +573,31 @@ class _ReposState extends State<_Repos> {
     super.dispose();
   }
 
-  List<String> get repos => App.settings.reposFor(widget.kind);
+  List<String> get repos => widget.shosetsu
+      ? App.settings.shosetsuRepos
+      : widget.ireader
+      ? App.settings.ireaderRepos
+      : widget.cloudstream
+          ? App.settings.cloudstreamRepos
+          : App.settings.reposFor(widget.kind);
+  bool get _lnReader => widget.kind == MediaKind.novel && !widget.ireader && !widget.shosetsu;
 
   void _add() {
-    final url = _c.text.trim();
+    var url = _c.text.trim();
     if (url.isEmpty) return;
+    // A Shosetsu repository may be given by its folder; its index is index.json there.
+    if (widget.shosetsu && Uri.tryParse(url)?.hasScheme == true) url = shosetsuIndexUrl(url);
     final ok = Uri.tryParse(url)?.hasScheme == true && url.endsWith('.json');
     if (!ok) {
-      toast(context, widget.kind == MediaKind.novel ? 'Paste the full URL to a plugins.min.json file.' : 'Paste the full URL to an index.min.json file.');
+      toast(
+          context,
+          _lnReader
+              ? 'Paste the full URL to a plugins.min.json file.'
+              : widget.cloudstream
+                  ? 'Paste the full URL to a Cloudstream repo.json (or plugins.json) file.'
+                  : widget.shosetsu
+                  ? 'Paste the URL of a Shosetsu repository or its index.json file.'
+                  : 'Paste the full URL to an index.min.json file.');
       return;
     }
     if (repos.contains(url)) return;
@@ -573,13 +610,23 @@ class _ReposState extends State<_Repos> {
   Widget build(BuildContext context) {
     final p = context.ink;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('Repositories', style: InkType.label(p.ink)),
+      Text(widget.shosetsu ? 'Shosetsu repositories' : widget.ireader ? 'IReader repositories' : widget.cloudstream ? 'Cloudstream repositories' : 'Repositories', style: InkType.label(p.ink)),
       const SizedBox(height: Gap.sm),
+      if (widget.cloudstream)
+        Padding(
+          padding: const EdgeInsets.only(bottom: Gap.sm),
+          child: Text(
+            App.extensions.bridgeAddons != null && !App.extensions.bridgeAddons!.contains('cloudstream')
+                ? 'Cloudstream plugins need the separate ink-cloudstream add-on (GPL-3.0). Put ink-cloudstream.jar in the addons folder next to ink-bridge.jar, then restart the bridge.'
+                : 'Movies, series and anime from Cloudstream plugins, run by the ink-cloudstream add-on (GPL-3.0) of ink-bridge. Plugin settings screens and torrent links aren’t supported.',
+            style: InkType.caption(p.inkFaint),
+          ),
+        ),
       if (repos.isEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: Gap.sm),
           child: Text(
-            widget.kind != MediaKind.novel ? 'None yet. Ink doesn’t bundle one; add a repository you trust.' : 'None.',
+            !_lnReader ? 'None yet. Ink doesn’t bundle one; add a repository you trust.' : 'None.',
             style: InkType.caption(p.inkFaint),
           ),
         ),
@@ -606,14 +653,20 @@ class _ReposState extends State<_Repos> {
           child: InkTextField(
             controller: _c,
             mono: true,
-            hint: widget.kind == MediaKind.novel ? 'https://…/plugins.min.json' : 'https://…/index.min.json',
+            hint: _lnReader
+                ? 'https://…/plugins.min.json'
+                : widget.cloudstream
+                    ? 'https://…/repo.json'
+                    : widget.shosetsu
+                        ? 'https://…/index.json'
+                        : 'https://…/index.min.json',
             onSubmitted: (_) => _add(),
           ),
         ),
         const SizedBox(width: Gap.sm),
         InkButton(label: 'Add', onPressed: _add),
       ]),
-      if (widget.kind == MediaKind.novel && !repos.contains(kDefaultLnRepo)) ...[
+      if (_lnReader && !repos.contains(kDefaultLnRepo)) ...[
         const SizedBox(height: Gap.sm),
         Align(
           alignment: Alignment.centerLeft,

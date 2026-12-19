@@ -3,6 +3,7 @@ package app.ink.bridge
 import android.app.Application
 import android.content.Context
 import app.ink.bridge.compat.AndroidHost
+import app.ink.bridge.shosetsu.ShosetsuManager
 import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.serialization.json.Json
@@ -57,8 +58,11 @@ fun main(args: Array<String>) {
 
     val extensions = ExtensionManager(File(dataDir, "extensions"))
     extensions.loadInstalled()
+    Addons.load(dataDir)
 
-    val server = BridgeServer(extensions, token, port)
+    val shosetsu = ShosetsuManager(File(dataDir, "shosetsu"))
+
+    val server = BridgeServer(extensions, shosetsu, token, port)
     val url = server.start()
 
     // Ink waits for exactly this line on stdout.

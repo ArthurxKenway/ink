@@ -22,6 +22,7 @@ import org.w3c.dom.Element
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import eu.kanade.tachiyomi.source.Source as MangaSource
+import ireader.core.source.Source as NovelSource
 import java.io.File
 import java.io.IOException
 import java.net.URL
@@ -43,7 +44,7 @@ data class ExtensionMeta(
     val jar: String,
     val apkUrl: String?,
     val iconUrl: String?,
-    /** "anime" (Aniyomi) or "manga" (Mihon / Tachiyomi). */
+    /** "anime" (Aniyomi), "manga" (Mihon / Tachiyomi) or "novel" (IReader). */
     val kind: String = "anime",
 ) {
     fun toJson(): JsonObject = buildJsonObject {
@@ -83,6 +84,7 @@ class LoadedExtension(
     val sources: List<AnimeCatalogueSource>,
     val error: String? = null,
     val mangaSources: List<MangaSource> = emptyList(),
+    val novelSources: List<NovelSource> = emptyList(),
 )
 
 /**
@@ -96,6 +98,7 @@ class ExtensionManager(private val root: File) {
     private val installed = ConcurrentHashMap<String, LoadedExtension>()
     private val sources = ConcurrentHashMap<Long, Pair<AnimeCatalogueSource, String>>()
     private val mangaSources = ConcurrentHashMap<Long, Pair<MangaSource, String>>()
+    private val novelSources = ConcurrentHashMap<Long, Pair<NovelSource, String>>()
     private val installLock = Any()
 
     init {
@@ -107,6 +110,8 @@ class ExtensionManager(private val root: File) {
     fun source(id: Long): AnimeCatalogueSource? = sources[id]?.first
 
     fun mangaSource(id: Long): MangaSource? = mangaSources[id]?.first
+
+    fun novelSource(id: Long): NovelSource? = novelSources[id]?.first
 
     /** Loads everything installed earlier; one broken extension does not stop the others. */
     fun loadInstalled() {
@@ -127,7 +132,7 @@ class ExtensionManager(private val root: File) {
             dir.listFiles { f -> f.name.endsWith(".jar") && f.name != meta.jar }?.forEach { it.delete() }
             register(load(dir, meta))
         }
-        System.err.println("[ink-bridge] loaded ${installed.size} extension(s), ${sources.size} anime and ${mangaSources.size} manga source(s)")
+        System.err.println("[ink-bridge] loaded ${installed.size} extension(s), ${sources.size} anime, ${mangaSources.size} manga and ${novelSources.size} novel source(s)")
     }
 
     fun install(pkg: String?, apkUrl: String, iconUrl: String?): LoadedExtension = synchronized(installLock) {
@@ -208,12 +213,19 @@ class ExtensionManager(private val root: File) {
                 System.err.println("[ink-bridge] manga source id ${s.id} of ${ext.meta.pkg} replaces one from ${prev.second}")
             }
         }
+        for (s in ext.novelSources) {
+            val prev = novelSources.put(s.id, s to ext.meta.pkg)
+            if (prev != null && prev.second != ext.meta.pkg) {
+                System.err.println("[ink-bridge] novel source id ${s.id} of ${ext.meta.pkg} replaces one from ${prev.second}")
+            }
+        }
     }
 
     private fun unload(pkg: String): LoadedExtension? {
         val old = installed.remove(pkg) ?: return null
         sources.entries.removeIf { it.value.second == pkg }
         mangaSources.entries.removeIf { it.value.second == pkg }
+        novelSources.entries.removeIf { it.value.second == pkg }
         runCatching { old.loader?.close() }
         return old
     }
@@ -223,6 +235,7 @@ class ExtensionManager(private val root: File) {
         if (!jar.isFile) return LoadedExtension(meta, null, emptyList(), "converted jar is missing; reinstall the extension")
         val loader = ChildFirstClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader)
         if (meta.kind == "manga") return loadManga(meta, loader)
+        if (meta.kind == "novel") return loadNovel(dir, meta, loader)
         return try {
             val instances = meta.classes.flatMap { className ->
                 val obj = Class.forName(className, false, loader).getDeclaredConstructor().newInstance()
@@ -263,6 +276,28 @@ class ExtensionManager(private val root: File) {
         LoadedExtension(meta, null, emptyList(), describeLoadError(cause))
     }
 
+    /**
+     * IReader sources take ireader.core.source.Dependencies in their constructor, as IReader's
+     * own desktop loader (DesktopCatalogLoader) creates them.
+     */
+    private fun loadNovel(dir: File, meta: ExtensionMeta, loader: URLClassLoader): LoadedExtension = try {
+        val deps = ireader.core.source.Dependencies(IReaderRuntime.httpClients, IReaderRuntime.preferences(dir))
+        val instances = meta.classes.map { className ->
+            val cls = Class.forName(className, false, loader)
+            val obj = runCatching { cls.getConstructor(ireader.core.source.Dependencies::class.java) }.getOrNull()?.newInstance(deps)
+                ?: cls.getDeclaredConstructor().newInstance()
+            obj as? NovelSource ?: throw IllegalStateException("$className is not an IReader source")
+        }
+        if (instances.isEmpty()) throw IllegalStateException("no novel sources found")
+        instances.forEach { it.id; it.name; it.lang; if (it is ireader.core.source.HttpSource) it.baseUrl }
+        LoadedExtension(meta, loader, emptyList(), novelSources = instances)
+    } catch (t: Throwable) {
+        val cause = rootCause(t)
+        System.err.println("[ink-bridge] failed to load ${meta.pkg}: $cause")
+        runCatching { loader.close() }
+        LoadedExtension(meta, null, emptyList(), describeLoadError(cause))
+    }
+
     private data class ManifestInfo(
         val pkg: String,
         val name: String,
@@ -291,12 +326,14 @@ class ExtensionManager(private val root: File) {
                 e.getAttribute("android:name") to e.getAttribute("android:value")
             }
         }
-        // Aniyomi anime extensions, or Mihon / Tachiyomi manga ones (and their forks').
+        // Aniyomi anime extensions, Mihon / Tachiyomi manga ones (and their forks'), or IReader novel ones.
         val kind = when {
             FEATURE in features -> "anime"
             MANGA_FEATURE in features -> "manga"
-            else -> throw BridgeError(400, "parse", "$pkg is not an Aniyomi or Mihon extension")
+            IREADER_FEATURE in features -> "novel"
+            else -> throw BridgeError(400, "parse", "$pkg is not an Aniyomi, Mihon or IReader extension")
         }
+        if (kind == "novel") return readIReaderManifest(meta, metaData)
         val prefix = if (kind == "anime") FEATURE else MANGA_FEATURE
         val versionName = meta.versionName ?: "0"
         val libVersion = versionName.substringBeforeLast('.').toDoubleOrNull() ?: 0.0
@@ -320,6 +357,29 @@ class ExtensionManager(private val root: File) {
             nsfw = metaData["$prefix.nsfw"] == "1" || metaData["$prefix.nsfw"] == "true",
             classes = classes,
             kind = kind,
+        )
+    }
+
+    private fun readIReaderManifest(meta: net.dongliu.apk.parser.bean.ApkMeta, metaData: Map<String, String>): ManifestInfo {
+        val pkg = meta.packageName
+        val versionName = meta.versionName ?: "0"
+        // IReader puts its source-api major version first in versionName (2.x today).
+        val libVersion = versionName.substringBefore('.').toDoubleOrNull() ?: 0.0
+        if (libVersion < IREADER_LIB_MIN || libVersion > IREADER_LIB_MAX) {
+            System.err.println("[ink-bridge] $pkg uses IReader lib $libVersion; supported is $IREADER_LIB_MIN..$IREADER_LIB_MAX, trying anyway")
+        }
+        val cls = metaData[IREADER_META_CLASS]?.takeIf { it.isNotBlank() }
+            ?: throw BridgeError(400, "parse", "$pkg does not declare $IREADER_META_CLASS")
+        val label = meta.label?.takeIf { it.isNotBlank() && !it.startsWith("@") } ?: pkg.substringAfterLast('.')
+        return ManifestInfo(
+            pkg = pkg,
+            name = label.removePrefix("IReader: ").removePrefix("IReader ").trim(),
+            versionName = versionName,
+            versionCode = meta.versionCode ?: 0L,
+            libVersion = libVersion,
+            nsfw = metaData[IREADER_META_NSFW] == "1" || metaData[IREADER_META_NSFW] == "true",
+            classes = listOf(if (cls.startsWith(".")) pkg + cls else cls),
+            kind = "novel",
         )
     }
 
@@ -376,6 +436,11 @@ class ExtensionManager(private val root: File) {
         const val MANGA_FEATURE = "tachiyomi.extension"
         const val MANGA_LIB_MIN = 1.2
         const val MANGA_LIB_MAX = 1.9
+        const val IREADER_FEATURE = "ireader"
+        const val IREADER_META_CLASS = "source.class"
+        const val IREADER_META_NSFW = "source.nsfw"
+        const val IREADER_LIB_MIN = 1.0
+        const val IREADER_LIB_MAX = 2.0
     }
 }
 
@@ -444,6 +509,9 @@ class ChildFirstClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassLoa
             "eu.kanade.tachiyomi.torrentutils.", "eu.kanade.tachiyomi.AppInfo", "app.ink.bridge.",
             "org.mozilla.javascript.",
             "eu.kanade.tachiyomi.source.", "tachiyomi.core.", "mihon.core.", "androidx.compose.",
+            // IReader's source-api and the libraries it hands to extensions.
+            "ireader.core.", "io.ktor.", "com.fleeksoft.ksoup.", "co.touchlab.kermit.", "org.koin.",
+            "com.google.gson.",
         )
     }
 }

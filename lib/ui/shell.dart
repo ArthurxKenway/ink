@@ -91,7 +91,7 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
     if (Destination.shown.contains(Destination.music)) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         await Future<void>.delayed(const Duration(milliseconds: 600));
-        if (mounted && await maybeShowWhatsNew(context) && mounted) go(Destination.music);
+        if (mounted && await maybeShowWhatsNew(context) && mounted) go(Destination.browse);
       });
     }
   }

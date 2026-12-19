@@ -6,7 +6,7 @@ import 'primitives.dart';
 
 /// The feature the "What's new" window introduces. Change it to show a new one;
 /// everyone sees each one once, the first time they open a version that has it.
-const whatsNewId = 'music';
+const whatsNewId = '1.0.10';
 
 /// Shows the "What's new" window if this copy hasn't shown it yet.
 /// Returns true when the person chose to try the feature now.
@@ -30,18 +30,16 @@ class _Feature {
 }
 
 const _features = [
-  _Feature(Icons.search_rounded, 'Search like you mean it',
-      'Songs, albums, artists, videos and playlists from YouTube Music, with a top result and suggestions as you type.'),
-  _Feature(Icons.person_rounded, 'Artist pages',
-      'Top songs, albums, singles, videos and more from the artists you like. Follow them to keep them close.'),
-  _Feature(Icons.radio_rounded, 'Radio and queue',
-      'Start a radio from any song, shuffle, repeat, crossfade, and line up what plays next.'),
-  _Feature(Icons.lyrics_rounded, 'Lyrics and equalizer',
-      'Synced lyrics from your own source, and an equalizer with presets.'),
-  _Feature(Icons.download_rounded, 'Offline and local',
-      'Download songs to play without the internet, and play the music already on your computer.'),
-  _Feature(Icons.replay_rounded, 'Your Replay',
-      'See what you played most: top songs, artists and how long you listened.'),
+  _Feature(Icons.auto_stories_rounded, 'Manga',
+      'A new Manga section in Browse. Add a Mihon or Tachiyomi extension repository in Settings, install sources, and read.'),
+  _Feature(Icons.view_day_rounded, 'A manga reader',
+      'Long strip for webtoons, or one page at a time in either direction. It keeps your place and moves on to the next chapter.'),
+  _Feature(Icons.menu_book_rounded, 'More novel sources',
+      'Shosetsu and IReader extensions now work next to LNReader plugins. Add their repositories in Settings → Novel extensions.'),
+  _Feature(Icons.zoom_in_rounded, 'Covers, full size',
+      'Click a cover on any title’s page to see it big. Scroll or double-click to zoom, Esc to close.'),
+  _Feature(Icons.extension_rounded, 'Cloudstream add-on',
+      'Ink can now load an optional Cloudstream add-on for its plugins. It isn’t included yet; see the bridge notes to build it.'),
 ];
 
 class WhatsNewDialog extends StatelessWidget {
@@ -90,8 +88,8 @@ class WhatsNewDialog extends StatelessWidget {
                 InkButton(label: 'Later', style: InkButtonStyle.ghost, onPressed: () => Navigator.of(context).pop(false)),
                 const SizedBox(width: Gap.sm),
                 InkButton(
-                  label: 'Open Music',
-                  icon: Icons.play_arrow_rounded,
+                  label: 'Open Browse',
+                  icon: Icons.explore_rounded,
                   autofocus: true,
                   style: InkButtonStyle.primary,
                   onPressed: () => Navigator.of(context).pop(true),
@@ -127,12 +125,12 @@ class _Hero extends StatelessWidget {
         Positioned(
           right: -30,
           top: -20,
-          child: Icon(Icons.music_note_rounded, size: 260, color: white.withValues(alpha: .10)),
+          child: Icon(Icons.auto_stories_rounded, size: 260, color: white.withValues(alpha: .10)),
         ),
         Positioned(
           right: 150,
           bottom: -40,
-          child: Icon(Icons.graphic_eq_rounded, size: 160, color: white.withValues(alpha: .08)),
+          child: Icon(Icons.menu_book_rounded, size: 160, color: white.withValues(alpha: .08)),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(32, 28, 32, 26),
@@ -141,15 +139,15 @@ class _Hero extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(color: white.withValues(alpha: .18), borderRadius: BorderRadius.circular(99)),
               child: Text(
-                version == 'dev' ? 'NEW IN INK' : 'NEW IN INK $version',
+                version == 'dev' ? 'PATCH NOTES' : 'PATCH NOTES · INK $version',
                 style: InkType.caps(white, size: 11).copyWith(letterSpacing: 1.4, fontWeight: FontWeight.w700),
               ),
             ),
             const SizedBox(height: 14),
-            Text('Introducing Music', style: InkType.display(white, size: 46).copyWith(fontWeight: FontWeight.w800, height: 1.05)),
+            Text('Manga is here', style: InkType.display(white, size: 46).copyWith(fontWeight: FontWeight.w800, height: 1.05)),
             const SizedBox(height: 8),
             Text(
-              'A new tab for everything you listen to. Millions of songs, right next to your shows and games.',
+              'Read manga from Mihon extensions, and find novels in more places.',
               style: InkType.body(white.withValues(alpha: .86)).copyWith(fontSize: 15),
             ),
           ]),

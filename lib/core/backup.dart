@@ -27,7 +27,7 @@ class Backups extends ChangeNotifier {
         'games': _games.exportJson(),
         'addons': _addons.exportJson(),
         'feeds': _feeds.exportJson(),
-        'repos': {'novel': _settings.lnRepos, 'anime': _settings.aniRepos, 'manga': _settings.mangaRepos},
+        'repos': {'novel': _settings.lnRepos, 'anime': _settings.aniRepos, 'manga': _settings.mangaRepos, 'ireader': _settings.ireaderRepos, 'cloudstream': _settings.cloudstreamRepos, 'shosetsu': _settings.shosetsuRepos},
       };
 
   String encode() => const JsonEncoder.withIndent(' ').convert(build());
@@ -48,7 +48,7 @@ class Backups extends ChangeNotifier {
     final repos = j['repos'];
     if (repos is Map) {
       _settings.update((s) {
-        for (final (list, key) in [(s.lnRepos, 'novel'), (s.aniRepos, 'anime'), (s.mangaRepos, 'manga')]) {
+        for (final (list, key) in [(s.lnRepos, 'novel'), (s.aniRepos, 'anime'), (s.mangaRepos, 'manga'), (s.ireaderRepos, 'ireader'), (s.cloudstreamRepos, 'cloudstream'), (s.shosetsuRepos, 'shosetsu')]) {
           for (final r in [for (final x in (repos[key] as List? ?? const [])) if (x is String && x.trim().isNotEmpty) x.trim()]) {
             if (!list.contains(r)) {
               list.add(r);

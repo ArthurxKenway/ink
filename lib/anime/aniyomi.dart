@@ -51,8 +51,15 @@ class BridgeClient {
 
   Future<Map<String, dynamic>> health() async => Map<String, dynamic>.from(await _req('GET', '/health'));
   Future<List<dynamic>> extensions() async => await _req('GET', '/extensions') as List;
-  Future<Map<String, dynamic>> install(String pkg, String apkUrl, String? iconUrl) async =>
-      Map<String, dynamic>.from(await _req('POST', '/extensions/install', body: {'pkg': pkg, 'apkUrl': apkUrl, 'iconUrl': iconUrl}));
+  /// [type] names a bridge add-on (for example `cloudstream`) for extensions that aren't APKs.
+  Future<Map<String, dynamic>> install(String pkg, String apkUrl, String? iconUrl, {String? type, String? name}) async =>
+      Map<String, dynamic>.from(await _req('POST', '/extensions/install', body: {
+        'pkg': pkg,
+        'apkUrl': apkUrl,
+        'iconUrl': iconUrl,
+        'type': ?type,
+        'name': ?name,
+      }));
   Future<void> uninstall(String pkg) => _req('DELETE', '/extensions/$pkg');
 
   Future<dynamic> source(String id, String op, {Object? body, Map<String, String>? query}) =>
@@ -61,6 +68,20 @@ class BridgeClient {
   /// The same calls for a manga (Mihon) source.
   Future<dynamic> manga(String id, String op, {Object? body, Map<String, String>? query}) =>
       _req(body == null ? 'GET' : 'POST', '/manga/$id/$op', body: body, query: query);
+
+  /// Installed Shosetsu novel extensions (Lua scripts the bridge runs).
+  Future<List<dynamic>> shosetsuExtensions() async => await _req('GET', '/shosetsu') as List;
+  Future<Map<String, dynamic>> installShosetsu(Map<String, Object?> body) async =>
+      Map<String, dynamic>.from(await _req('POST', '/shosetsu/install', body: body));
+  Future<void> uninstallShosetsu(int id) => _req('DELETE', '/shosetsu/$id');
+
+  /// A call on one installed Shosetsu extension.
+  Future<dynamic> shosetsu(String id, String op, {Object? body, Map<String, String>? query}) =>
+      _req(body == null ? 'GET' : 'POST', '/shosetsu/$id/$op', body: body, query: query);
+
+  /// The same calls for a novel (IReader) source.
+  Future<dynamic> novel(String id, String op, {Object? body, Map<String, String>? query}) =>
+      _req(body == null ? 'GET' : 'POST', '/novel/$id/$op', body: body, query: query);
 
   /// A manga page's picture, through the source (it may need the site's cookies or unscramble it).
   Future<Uint8List> mangaImage(String id, Map<String, dynamic> page) async {

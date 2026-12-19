@@ -1,6 +1,8 @@
 package app.ink.bridge
 
 import app.ink.bridge.compat.AndroidHost
+import app.ink.bridge.shosetsu.ShosetsuExtension
+import app.ink.bridge.shosetsu.ShosetsuManager
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
@@ -48,6 +50,7 @@ class BridgeError(val status: Int, val kind: String, message: String) : Exceptio
 
 class BridgeServer(
     private val extensions: ExtensionManager,
+    private val shosetsu: ShosetsuManager,
     token: String,
     private val port: Int,
 ) {
@@ -142,13 +145,21 @@ class BridgeServer(
             parts == listOf("health") && method == "GET" -> buildJsonObject {
                 put("version", BRIDGE_VERSION)
                 put("extensionsLib", EXTENSIONS_LIB)
+                put("shosetsu", true)
+                put("addons", Addons.healthJson())
             }
 
             parts == listOf("extensions") && method == "GET" ->
-                JsonArray(extensions.extensions().map { it.toJson() })
+                JsonArray(extensions.extensions().map { it.toJson() } + Addons.extensionsJson())
 
             parts == listOf("extensions", "install") && method == "POST" -> {
                 val b = bodyObject(ex)
+                // Extensions of another kind ("type": an add-on's id) go to that add-on.
+                (b["type"] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "aniyomi" && it != "mihon" }?.let { type ->
+                    val addon = Addons.byType(type)
+                        ?: throw BridgeError(501, "internal", "Installing $type extensions needs the $type add-on for ink-bridge, which is not installed")
+                    return Addons.call { addon.install(b.toString()) }
+                }
                 val apkUrl = (b["apkUrl"] as? JsonPrimitive)?.contentOrNull
                     ?: throw BridgeError(400, "internal", "apkUrl is required")
                 val pkg = (b["pkg"] as? JsonPrimitive)?.contentOrNull
@@ -157,13 +168,20 @@ class BridgeServer(
             }
 
             parts.size == 2 && parts[0] == "extensions" && method == "DELETE" -> {
-                if (!extensions.uninstall(parts[1])) throw BridgeError(404, "notfound", "${parts[1]} is not installed")
+                if (!extensions.uninstall(parts[1]) && Addons.all.none { it.uninstall(parts[1]) }) {
+                    throw BridgeError(404, "notfound", "${parts[1]} is not installed")
+                }
                 JsonObject(emptyMap())
             }
 
             parts.size == 3 && parts[0] == "sources" -> {
                 val id = parts[1].toLongOrNull() ?: throw BridgeError(404, "notfound", "Bad source id ${parts[1]}")
-                val source = extensions.source(id) ?: throw BridgeError(404, "notfound", "No installed source with id $id")
+                val source = extensions.source(id)
+                if (source == null) {
+                    val addon = Addons.forSource(id) ?: throw BridgeError(404, "notfound", "No installed source with id $id")
+                    val text = if (method == "GET") null else ex.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+                    return Addons.call { addon.sourceCall(id, method, parts[2], query(ex), text) }
+                }
                 sourceCall(source, method, parts[2], ex)
             }
 
@@ -173,9 +191,129 @@ class BridgeServer(
                 mangaCall(source, method, parts[2], ex)
             }
 
+            parts.size == 3 && parts[0] == "novel" -> {
+                val id = parts[1].toLongOrNull() ?: throw BridgeError(404, "notfound", "Bad source id ${parts[1]}")
+                val source = extensions.novelSource(id) ?: throw BridgeError(404, "notfound", "No installed novel source with id $id")
+                novelCall(source, method, parts[2], ex)
+            }
+
+            // --- Shosetsu novel extensions (Lua)
+            parts == listOf("shosetsu") && method == "GET" -> JsonArray(shosetsu.list())
+
+            parts == listOf("shosetsu", "install") && method == "POST" -> {
+                val b = bodyObject(ex)
+                fun s(k: String) = (b[k] as? JsonPrimitive)?.contentOrNull
+                shosetsu.install(
+                    id = (b["id"] as? JsonPrimitive)?.intOrNull ?: throw BridgeError(400, "internal", "id is required"),
+                    name = s("name") ?: "Extension",
+                    lang = s("lang") ?: "",
+                    version = s("version") ?: "0",
+                    scriptUrl = s("scriptUrl") ?: throw BridgeError(400, "internal", "scriptUrl is required"),
+                    repoUrl = s("repoUrl") ?: throw BridgeError(400, "internal", "repoUrl is required"),
+                    iconUrl = s("iconUrl"),
+                    md5 = s("md5"),
+                )
+            }
+
+            parts.size == 2 && parts[0] == "shosetsu" && method == "DELETE" -> {
+                val id = parts[1].toIntOrNull() ?: throw BridgeError(404, "notfound", "Bad extension id ${parts[1]}")
+                if (!shosetsu.uninstall(id)) throw BridgeError(404, "notfound", "Shosetsu extension $id is not installed")
+                JsonObject(emptyMap())
+            }
+
+            parts.size == 3 && parts[0] == "shosetsu" -> {
+                val id = parts[1].toIntOrNull() ?: throw BridgeError(404, "notfound", "Bad extension id ${parts[1]}")
+                shosetsuCall(shosetsu.extension(id), method, parts[2], ex)
+            }
+
             else -> throw BridgeError(404, "notfound", "No route for $method ${ex.requestURI.path}")
         }
     }
+
+    // ------------------------------------------------------------ novels (Shosetsu extensions)
+
+    private fun shosetsuCall(ext: ShosetsuExtension, method: String, op: String, ex: HttpExchange): JsonElement {
+        fun link(): String = (bodyObject(ex)["link"] as? JsonPrimitive)?.contentOrNull
+            ?: throw BridgeError(400, "internal", "link is required")
+        return when ("$method $op") {
+            "GET info" -> ext.infoJson()
+            "GET popular" -> ext.popular(page(ex))
+            "GET latest" -> ext.latest(page(ex))
+            "POST search" -> {
+                val b = bodyObject(ex)
+                ext.search(
+                    (b["query"] as? JsonPrimitive)?.contentOrNull ?: "",
+                    (b["page"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(1) ?: 1,
+                    b["filters"] as? JsonArray,
+                )
+            }
+            "GET filters" -> ext.filtersJson()
+            "POST details" -> ext.details(link())
+            "POST passage" -> buildJsonObject { put("html", ext.passage(link())) }
+            else -> throw BridgeError(404, "notfound", "No route for $method /shosetsu/${ext.meta.id}/$op")
+        }
+    }
+
+    // ------------------------------------------------------------ novels (IReader sources)
+
+    private fun novelCall(source: ireader.core.source.Source, method: String, op: String, ex: HttpExchange): JsonElement =
+        runBlocking(Dispatchers.IO) {
+            val catalog = source as? ireader.core.source.CatalogSource
+            when ("$method $op") {
+                // IReader lists through "listings" (popular, latest, ...); the first one is the default.
+                "GET popular" -> {
+                    val c = catalog ?: throw BridgeError(501, "internal", "${source.name} has no catalog")
+                    c.getMangaList(c.getListings().firstOrNull(), page(ex)).toJson()
+                }
+
+                "GET latest" -> {
+                    val c = catalog ?: throw BridgeError(501, "internal", "${source.name} has no catalog")
+                    val listing = c.getListings().getOrNull(1) ?: throw BridgeError(404, "notfound", "${source.name} has no latest list")
+                    c.getMangaList(listing, page(ex)).toJson()
+                }
+
+                "POST search" -> {
+                    val c = catalog ?: throw BridgeError(501, "internal", "${source.name} cannot search")
+                    val b = bodyObject(ex)
+                    val q = (b["query"] as? JsonPrimitive)?.contentOrNull ?: ""
+                    val p = (b["page"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(1) ?: 1
+                    val filters = c.getFilters()
+                    (b["filters"] as? JsonArray)?.let { filters.applyNovelJson(it) }
+                    if (q.isNotBlank() && !filters.setQuery(q)) {
+                        if (filters.isEmpty()) throw BridgeError(501, "internal", "${source.name} cannot search")
+                        filters.filterIsInstance<ireader.core.source.model.Filter.Text>().firstOrNull()?.value = q
+                    }
+                    c.getMangaList(filters, p).toJson()
+                }
+
+                "GET filters" -> (catalog?.getFilters() ?: emptyList()).toNovelFiltersJson()
+
+                "POST details" -> {
+                    val input = bodyObject(ex).toMangaInfo()
+                    val d = source.getMangaDetails(input, emptyList())
+                    // Detail parsers often leave fields empty; keep what the list gave.
+                    d.copy(
+                        key = d.key.ifBlank { input.key },
+                        title = d.title.ifBlank { input.title },
+                        cover = d.cover.ifBlank { input.cover },
+                    ).toJson()
+                }
+
+                "POST chapters" -> {
+                    val novel = bodyObject(ex).toMangaInfo()
+                    JsonArray(source.getChapterList(novel, emptyList()).map { it.toJson() })
+                }
+
+                "POST content" -> {
+                    val chapter = bodyObject(ex).toChapterInfo()
+                    buildJsonObject { put("html", chapterHtml(source, source.getPageList(chapter, emptyList()))) }
+                }
+
+                "GET preferences" -> JsonArray(emptyList())
+
+                else -> throw BridgeError(404, "notfound", "No route for $method /novel/${source.id}/$op")
+            }
+        }
 
     // ------------------------------------------------------------ manga (Mihon sources)
 
@@ -444,6 +582,11 @@ class BridgeServer(
                     if (c.code == 404) 404 else 502,
                     if (c.code == 404) "notfound" else "network",
                     "The site answered HTTP ${c.code}",
+                )
+                is io.ktor.client.plugins.ResponseException -> return BridgeError(
+                    if (c.response.status.value == 404) 404 else 502,
+                    if (c.response.status.value == 404) "notfound" else "network",
+                    "The site answered HTTP ${c.response.status.value}",
                 )
                 is UnknownHostException -> return BridgeError(502, "network", "Cannot reach ${c.message}")
                 is SocketTimeoutException -> return BridgeError(502, "network", "The site timed out")
