@@ -69,6 +69,30 @@ class _FakeHost implements YtDlpHost {
     if (last.contains('#songs')) return _Run([fixture('search_songs.json')]);
     if (last.contains('#albums')) return _Run([fixture('search_albums.json')]);
     if (last.contains('list=RDAMVM')) return _Run([fixture('mix.json')]);
+    if (last.contains('#videos')) return _Run([fixture('search_songs.json')]);
+    if (last.contains('#community playlists')) {
+      return _Run([jsonEncode({'entries': [{'url': 'https://music.youtube.com/browse/VLPLabc'}, {'url': 'https://music.youtube.com/browse/VLPLdef'}]})]);
+    }
+    if (args.contains('--print')) {
+      // A download: progress, then where the file went.
+      final id = Uri.parse(last).queryParameters['v'];
+      final dir = args[args.indexOf('-o') + 1].replaceAll('/%(id)s.%(ext)s', '');
+      return _Run([' 10.0%', ' 55.5%', '100.0%', '$dir/$id.webm']);
+    }
+    if (args.any((a) => a.contains('playlist?list='))) {
+      return _Run([
+        for (final a in args.where((a) => a.contains('playlist?list=')))
+          jsonEncode({
+            'title': 'Playlist ${Uri.parse(a).queryParameters['list']}',
+            'uploader': 'Someone',
+            'original_url': a,
+            'entries': [
+              {'id': 'aaaaaaaaaaa', 'title': 'One', 'channel': 'Band - Topic', 'duration': 200},
+              {'id': 'bbbbbbbbbbb', 'title': 'Two', 'channel': 'Band - Topic', 'duration': 180},
+            ],
+          }),
+      ]);
+    }
     if (args.contains('-j')) {
       // One line per song asked for, each with its own id.
       final base = jsonDecode(fixture('song_full.json')) as Map;
@@ -98,6 +122,7 @@ class _FakeAudio implements AudioOut {
   double volume = -1;
 
   void finish() => _done.add(null);
+  void at(Duration d) => _pos.add(d);
 
   @override
   Future<void> open(String url, Map<String, String> headers) async {
@@ -115,6 +140,9 @@ class _FakeAudio implements AudioOut {
   Future<void> seek(Duration to) async => _pos.add(to);
   @override
   Future<void> setVolume(double v) async => volume = v;
+  String filters = '';
+  @override
+  Future<void> setFilters(String af) async => filters = af;
   @override
   Stream<Duration> get position => _pos.stream;
   @override
@@ -309,6 +337,177 @@ void main() {
       expect(again.savedAlbums.single.title, 'Discovery');
       expect(again.volume, 35);
       expect(again.isLiked(Track(id: '4D7u5KF7SP8', title: 'x')), isTrue);
+    });
+  });
+
+  group('more of the Music tab', () {
+    late _MemKv kv;
+    late _FakeHost host;
+    late _FakeAudio audio;
+    late MusicService m;
+    final files = <String>{};
+    String? lyricsBody;
+    Uri? askedLyrics;
+
+    MusicService make() => MusicService(
+          Store(kv),
+          YtDlp(host),
+          audio: () => audio,
+          io: MusicIo(
+            folder: () async => 'C:/music',
+            exists: (p) async => files.contains(p),
+            delete: (p) async => files.remove(p),
+            fetch: (u) async {
+              askedLyrics = u;
+              return lyricsBody;
+            },
+          ),
+        );
+
+    setUp(() async {
+      kv = _MemKv();
+      host = _FakeHost();
+      audio = _FakeAudio();
+      files.clear();
+      lyricsBody = null;
+      m = make();
+      await m.open();
+    });
+
+    test('lyrics: LRC is synced and sorted, tags are dropped, plain text works too', () {
+      final l = parseLyrics('[ar: Daft Punk]\n[00:12.50]Like the legend of the phoenix\n[00:05.00][01:00.00]Ooh\n');
+      expect(l.map((x) => x.text), ['Ooh', 'Like the legend of the phoenix', 'Ooh']);
+      expect(l[1].at, const Duration(milliseconds: 12500));
+      final plain = parseLyrics('\nOne line\nTwo line');
+      expect(plain.map((x) => x.text), ['One line', 'Two line']);
+      expect(plain.first.at, isNull);
+    });
+
+    test('lyrics come from your own source, JSON or text; none without one', () async {
+      final t = Track(id: '4D7u5KF7SP8', title: 'Get Lucky (feat. Pharrell Williams)', artist: 'Daft Punk, Pharrell Williams', duration: const Duration(seconds: 248));
+      expect(await m.lyrics(t), isNull, reason: 'no source set');
+      m.setLyricsSource('https://lyrics.example/get?a={artist}&t={title}&d={duration}');
+      lyricsBody = jsonEncode({'syncedLyrics': '[00:01.00]Hi', 'plainLyrics': 'Hi'});
+      final l = await m.lyrics(t);
+      expect(l!.single.text, 'Hi');
+      expect(askedLyrics!.queryParameters, {'a': 'Daft Punk', 't': 'Get Lucky', 'd': '248'});
+    });
+
+    test('equalizer presets become mpv filters, with normalizing', () async {
+      expect(eqFilter(eqPresets['Flat']!), '');
+      m.setEq(on: true, preset: 'Bass boost');
+      m.setNormalize(true);
+      await m.playTrack(Track(id: 'aaaaaaaaaaa', title: 'A'));
+      expect(audio.filters, contains('lavfi-equalizer=f=60:width_type=o:width=1.2:g=6.0'));
+      expect(audio.filters, endsWith('lavfi-loudnorm=I=-14:TP=-1.5:LRA=11'));
+      m.setEq(gains: [1, 0, 0, 0, 0, 0]);
+      expect(m.eqPreset, 'Custom');
+      m.setEq(on: false);
+      m.setNormalize(false);
+      expect(audio.filters, '');
+    });
+
+    test('search filters: videos and playlists are looked up when picked', () async {
+      await m.search('lofi');
+      await settle();
+      expect(m.results!.playlists.map((p) => p.title), ['Playlist PLabc', 'Playlist PLdef']);
+      expect(m.results!.playlists.first.subtitle, 'Someone');
+      expect(m.results!.videos, isEmpty);
+      m.setFilter(MusicFilter.videos);
+      await settle();
+      expect(m.results!.videos, isNotEmpty);
+      expect(m.results!.artists.first.name, isNotEmpty);
+    });
+
+    test('importing a playlist link makes your own copy', () async {
+      await expectLater(m.importPlaylist('not a link'), throwsA(isA<Exception>()));
+      final pl = await m.importPlaylist('https://music.youtube.com/playlist?list=PLxyz');
+      expect(pl.mine, isTrue);
+      expect(pl.title, 'Playlist PLxyz');
+      expect(pl.tracks.map((t) => t.artist), ['Band', 'Band']);
+      expect(m.playlists.first, pl);
+      expect(playlistUrl('https://music.youtube.com/browse/VLPL123'), 'https://www.youtube.com/playlist?list=PL123');
+    });
+
+    test('downloads play from the file, and can be removed', () async {
+      final t = Track(id: 'aaaaaaaaaaa', title: 'A');
+      m.download([t]);
+      expect(m.downloading.containsKey(t.id), isTrue);
+      await settle();
+      expect(m.downloads[t.id], 'C:/music/aaaaaaaaaaa.webm');
+      files.add('C:/music/aaaaaaaaaaa.webm');
+      final runs = host.runs.length;
+      await m.playTrack(t);
+      expect(audio.opened.single, 'C:/music/aaaaaaaaaaa.webm');
+      expect(host.runs.length, runs, reason: 'nothing to look up for a downloaded song');
+      await m.removeDownloads([t]);
+      expect(files, isEmpty);
+      expect(m.isDownloaded(t), isFalse);
+    });
+
+    test('the queue can be reordered and cleared; the sleep timer stops after the song', () async {
+      final songs = [for (var i = 0; i < 5; i++) Track(id: 'id$i'.padRight(11, 'x'), title: '$i')];
+      await m.playList(songs);
+      m.moveInQueue(0, 3); // the first song after the current one moves to the end
+      expect(m.upNext.map((t) => t.id), [songs[2].id, songs[3].id, songs[4].id, songs[1].id]);
+      m.setSleepTimer(null, endOfSong: true);
+      audio.finish();
+      await settle();
+      expect(m.current!.id, songs[0].id, reason: 'stopped instead of moving on');
+      expect(m.sleepSet, isFalse);
+      m.clearQueue();
+      expect(m.upNext, isEmpty);
+    });
+
+    test('Smart Shuffle slips in songs and takes them out again', () async {
+      final songs = [for (var i = 0; i < 8; i++) Track(id: 'id$i'.padRight(11, 'x'), title: '$i')];
+      await m.playList(songs);
+      m.cycleShuffle();
+      expect(m.shuffle, isTrue);
+      m.cycleShuffle();
+      expect(m.smartShuffle, isTrue);
+      await settle();
+      expect(m.recommended, isNotEmpty);
+      expect(m.queue.length, greaterThan(8));
+      m.cycleShuffle();
+      expect(m.shuffle || m.smartShuffle, isFalse);
+      expect(m.queue.length, 8);
+    });
+
+    test('plays count after 30 seconds and make top songs and artists; follows are kept', () async {
+      final t = Track(id: '4D7u5KF7SP8', title: 'Get Lucky', artist: 'Daft Punk, Pharrell Williams');
+      await m.playTrack(t);
+      audio.at(const Duration(seconds: 10));
+      await settle();
+      expect(m.plays(t), 0);
+      audio.at(const Duration(seconds: 31));
+      audio.at(const Duration(seconds: 32));
+      await settle();
+      expect(m.plays(t), 1);
+      expect(m.topTracks.single.id, t.id);
+      expect(m.topArtists.map((a) => a.name), containsAll(['Daft Punk', 'Pharrell Williams']));
+      m.toggleFollow(Artist('Daft Punk'));
+      final p = m.createPlaylist('Mine', tracks: [t]);
+      m.togglePin(p);
+      m.editPlaylist(p, description: 'Robots');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final again = make();
+      await again.open();
+      expect(again.isFollowing('daft punk'), isTrue);
+      expect(again.plays(t), 1);
+      expect(again.playlists.single.pinned, isTrue);
+      expect(again.playlists.single.description, 'Robots');
+      expect(again.playlists.single.added[t.id], isNotNull);
+    });
+
+    test('artist pages keep the artist\'s own songs', () async {
+      final info = m.artist('Daft Punk');
+      await settle();
+      expect(info.loading, isFalse);
+      expect(info.popular, isNotEmpty);
+      expect(info.popular.every((t) => t.artist.isEmpty || t.artists.contains('Daft Punk')), isTrue);
+      expect(info.albums, isNotEmpty);
+      expect(identical(m.artist('daft punk'), info), isTrue);
     });
   });
 }

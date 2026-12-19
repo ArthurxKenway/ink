@@ -75,6 +75,65 @@ class YtDlp {
     }
   }
 
+  /// Music videos on YouTube Music for [query].
+  Future<List<Track>> searchVideos(String query, {int limit = 12}) async {
+    final j = await _json(['--flat-playlist', '-J', '--playlist-end', '$limit', _musicSearch(query, 'videos')]);
+    return [for (final e in (j['entries'] as List? ?? const [])) if (e is Map) ?trackFromFlat(e)];
+  }
+
+  /// Playlists people made, for [query], as addresses [playlists] can open.
+  Future<List<String>> searchPlaylists(String query, {int limit = 6}) async {
+    final j = await _json(['--flat-playlist', '-J', '--playlist-end', '$limit', _musicSearch(query, 'community playlists')]);
+    return [
+      for (final e in (j['entries'] as List? ?? const []))
+        if (e is Map && e['url'] is String) ?playlistUrl(e['url'] as String),
+    ];
+  }
+
+  /// Playlists with their songs (the first [limit] of each), one yt-dlp run for all.
+  Stream<TrackList> playlists(List<String> urls, {int limit = 100}) async* {
+    if (urls.isEmpty) return;
+    await for (final line in _lines(['--flat-playlist', '-J', '--playlist-end', '$limit', ...urls])) {
+      final j = _decode(line);
+      if (j == null) continue;
+      final pl = playlistFromFlat(j);
+      if (pl != null && pl.loaded) yield pl;
+    }
+  }
+
+  /// Audio format to ask for; see [AudioQuality].
+  String format = AudioQuality.high.format;
+
+  /// Downloads a song's audio (no converting, so no ffmpeg needed) into [dir],
+  /// reporting progress from 0 to 1. Returns the file's path.
+  Future<String> download(String id, String dir, {void Function(double progress)? onProgress}) async {
+    String? path;
+    await for (final line in _lines([
+      '--newline',
+      '--no-playlist',
+      '--no-part',
+      '--progress-template',
+      'download:%(progress._percent_str)s',
+      '--print',
+      'after_move:filepath',
+      '--no-quiet',
+      '-f',
+      format,
+      '-o',
+      '$dir/%(id)s.%(ext)s',
+      'https://music.youtube.com/watch?v=$id',
+    ])) {
+      final pct = RegExp(r'^\s*([\d.]+)%').firstMatch(line);
+      if (pct != null) {
+        onProgress?.call((double.tryParse(pct.group(1)!) ?? 0) / 100);
+      } else if (line.contains(id) && !line.startsWith('[')) {
+        path = line.trim();
+      }
+    }
+    if (path == null) throw InkException('The download didn’t finish.');
+    return path;
+  }
+
   /// Full details and a playable audio stream for each song, as each is found.
   Stream<(Track, AudioStream?)> details(List<String> ids) async* {
     if (ids.isEmpty) return;
@@ -82,7 +141,7 @@ class YtDlp {
       '-j',
       '--no-playlist',
       '-f',
-      'bestaudio[acodec=opus]/bestaudio/best',
+      format,
       for (final id in ids) 'https://music.youtube.com/watch?v=$id',
     ])) {
       final j = _decode(line);

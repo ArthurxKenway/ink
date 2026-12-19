@@ -291,6 +291,10 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
                 go(Destination.music);
                 MusicScreen.openQueue.value++;
               },
+              onOpenLyrics: () {
+                go(Destination.music);
+                MusicScreen.openLyrics.value++;
+              },
             ),
             if (compact) _BottomNav(current: current, onSelect: go) else const _HintBar(),
           ]),

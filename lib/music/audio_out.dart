@@ -13,6 +13,9 @@ abstract class AudioOut {
 
   /// 0 to 100.
   Future<void> setVolume(double v);
+
+  /// mpv audio filters (equalizer, loudness); empty for none.
+  Future<void> setFilters(String af);
   Stream<Duration> get position;
   Stream<Duration> get duration;
   Stream<bool> get playing;
@@ -40,6 +43,11 @@ class MpvAudioOut implements AudioOut {
   Future<void> seek(Duration to) => _p.seek(to);
   @override
   Future<void> setVolume(double v) => _p.setVolume(v);
+  @override
+  Future<void> setFilters(String af) async {
+    final native = _p.platform;
+    if (native is NativePlayer) await native.setProperty('af', af);
+  }
   @override
   Stream<Duration> get position => _p.stream.position;
   @override

@@ -61,7 +61,14 @@ class App {
     final freshInstall = await store.readJson('settings') == null && library.all().isEmpty;
     lnRuntime = LnRuntime(http, store);
     // Nothing runs until you open Music: yt-dlp and the player start on first use.
-    music = MusicService(store, YtDlp(YtDlpHostImpl()));
+    music = MusicService(
+      store,
+      YtDlp(YtDlpHostImpl()),
+      io: MusicIo(fetch: (u) async {
+        final r = await http.get('$u');
+        return r.status == 200 ? r.decode() : null;
+      }),
+    );
     extensions = Extensions(http, store, settings, LnPlugins(http, store, lnRuntime), createBridgeLauncher());
     updater = LibraryUpdater(library, extensions);
     backups = Backups(store, library, settings, games, addons, feeds)..start();

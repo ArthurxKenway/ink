@@ -4,14 +4,15 @@ import '../core/services.dart';
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
 import 'music_models.dart';
+import 'music_screen.dart';
 import 'music_service.dart';
 import 'music_widgets.dart';
 
 /// The player along the bottom of Ink while music is loaded: what's playing,
 /// the controls and the seek bar, and volume and the queue on the right.
 class NowPlayingBar extends StatelessWidget {
-  const NowPlayingBar({super.key, this.onOpenQueue, this.onOpenMusic, this.compact = false});
-  final VoidCallback? onOpenQueue;
+  const NowPlayingBar({super.key, this.onOpenQueue, this.onOpenLyrics, this.onOpenMusic, this.compact = false});
+  final VoidCallback? onOpenQueue, onOpenLyrics;
 
   /// Tapping the song: go to the Music tab.
   final VoidCallback? onOpenMusic;
@@ -39,7 +40,7 @@ class NowPlayingBar extends StatelessWidget {
               _Controls(m: m, compact: true),
             ] else ...[
               Expanded(flex: 4, child: _Controls(m: m)),
-              Expanded(flex: 3, child: _Extras(m: m, onOpenQueue: onOpenQueue)),
+              Expanded(flex: 3, child: _Extras(m: m, onOpenQueue: onOpenQueue, onOpenLyrics: onOpenLyrics, onOpenMusic: onOpenMusic)),
             ],
           ]),
         );
@@ -98,12 +99,12 @@ class _Controls extends StatelessWidget {
     final buttons = Row(mainAxisSize: MainAxisSize.min, children: [
       if (!compact)
         InkIconButton(
-          icon: Icons.shuffle_rounded,
-          tooltip: m.shuffle ? 'Shuffle is on' : 'Shuffle',
+          icon: m.smartShuffle ? Icons.auto_awesome_rounded : Icons.shuffle_rounded,
+          tooltip: m.smartShuffle ? 'Smart Shuffle is on' : (m.shuffle ? 'Shuffle is on (again for Smart Shuffle)' : 'Shuffle'),
           active: m.shuffle,
           color: m.shuffle ? p.seal : null,
           size: 32,
-          onPressed: m.toggleShuffle,
+          onPressed: m.cycleShuffle,
         ),
       InkIconButton(icon: Icons.skip_previous_rounded, tooltip: 'Previous', size: 34, onPressed: m.previous),
       const SizedBox(width: 6),
@@ -219,14 +220,42 @@ class _SeekBarState extends State<_SeekBar> {
 }
 
 class _Extras extends StatelessWidget {
-  const _Extras({required this.m, this.onOpenQueue});
+  const _Extras({required this.m, this.onOpenQueue, this.onOpenLyrics, this.onOpenMusic});
+  final VoidCallback? onOpenLyrics, onOpenMusic;
   final MusicService m;
   final VoidCallback? onOpenQueue;
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
     return Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+      ValueListenableBuilder(
+        valueListenable: MusicScreen.nowPlaying,
+        builder: (context, on, _) => InkIconButton(
+          icon: Icons.picture_in_picture_alt_rounded,
+          tooltip: 'Now Playing view',
+          active: on,
+          color: on ? p.seal : null,
+          size: 32,
+          onPressed: () {
+            MusicScreen.nowPlaying.value = !on;
+            if (!on) onOpenMusic?.call();
+          },
+        ),
+      ),
+      if (onOpenLyrics != null) InkIconButton(icon: Icons.lyrics_outlined, tooltip: 'Lyrics', size: 32, onPressed: onOpenLyrics),
       if (onOpenQueue != null) InkIconButton(icon: Icons.queue_music_rounded, tooltip: 'Queue', size: 32, onPressed: onOpenQueue),
+      Builder(
+        builder: (context) => InkIconButton(
+          icon: m.sleepSet ? Icons.bedtime_rounded : Icons.bedtime_outlined,
+          tooltip: m.sleepAt != null ? 'Sleep timer: stops at ${TimeOfDay.fromDateTime(m.sleepAt!).format(context)}' : (m.sleepAfterSong ? 'Sleep timer: after this song' : 'Sleep timer'),
+          color: m.sleepSet ? p.seal : null,
+          size: 32,
+          onPressed: () {
+            final box = context.findRenderObject() as RenderBox;
+            sleepTimerMenu(context, box.localToGlobal(Offset.zero) - const Offset(0, 330));
+          },
+        ),
+      ),
       InkIconButton(
         icon: m.volume == 0 ? Icons.volume_off_rounded : (m.volume < 50 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
         tooltip: m.volume == 0 ? 'Unmute' : 'Mute',
@@ -247,6 +276,7 @@ class _Extras extends StatelessWidget {
           child: Slider(value: m.volume, max: 100, onChanged: m.setVolume),
         ),
       ),
+      InkIconButton(icon: Icons.open_in_full_rounded, tooltip: 'Full screen', size: 32, onPressed: () => FullScreenPlayer.open(context)),
     ]);
   }
 }

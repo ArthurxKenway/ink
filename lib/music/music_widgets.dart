@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/services.dart';
 import '../theme/ink_theme.dart';
@@ -6,13 +7,29 @@ import '../ui/cover.dart' show decodeWidth;
 import '../ui/primitives.dart';
 import 'music_models.dart';
 
+/// Lets any song row or menu move the Music tab to a page. The Music screen fills these in.
+class MusicNav {
+  static void Function(String name)? artist;
+  static void Function(TrackList list)? list;
+  static void Function(String query)? search;
+  static VoidCallback? queue;
+  static VoidCallback? lyrics;
+  static VoidCallback? settings;
+
+  static void openArtist(String name) => artist?.call(name);
+  static void openList(TrackList l) => list?.call(l);
+}
+
 /// Cover art, cropped square, with a quiet fallback.
 class MusicArt extends StatelessWidget {
-  const MusicArt({super.key, required this.url, this.size, this.radius = 6, this.icon = Icons.music_note_rounded});
+  const MusicArt({super.key, required this.url, this.size, this.radius = 6, this.icon = Icons.music_note_rounded, this.round = false});
   final String? url;
   final double? size;
   final double radius;
   final IconData icon;
+
+  /// A circle (artists).
+  final bool round;
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +37,7 @@ class MusicArt extends StatelessWidget {
     final fallback = Container(
       color: p.raised,
       alignment: Alignment.center,
-      child: Icon(icon, color: p.inkFaint, size: (size ?? 48) * .4),
+      child: LayoutBuilder(builder: (_, c) => Icon(icon, color: p.inkFaint, size: (c.maxWidth.isFinite ? c.maxWidth : (size ?? 48)) * .4)),
     );
     final img = url == null
         ? fallback
@@ -36,9 +53,65 @@ class MusicArt extends StatelessWidget {
           );
     return SizedBox.square(
       dimension: size,
-      child: AspectRatio(aspectRatio: 1, child: ClipRRect(borderRadius: BorderRadius.circular(radius), child: img)),
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: round ? ClipOval(child: img) : ClipRRect(borderRadius: BorderRadius.circular(radius), child: img),
+      ),
     );
   }
+}
+
+/// A playlist's cover: its own art, or four covers from its songs.
+class ListArt extends StatelessWidget {
+  const ListArt({super.key, required this.list, this.size, this.radius = 6});
+  final TrackList list;
+  final double? size;
+  final double radius;
+  @override
+  Widget build(BuildContext context) {
+    if (list.id == 'liked') return LikedArt(size: size, radius: radius);
+    if (list.id == 'downloads') return DownloadsArt(size: size, radius: radius);
+    final m = list.mosaic;
+    if (list.art != null || !list.mine || m.length < 4) {
+      return MusicArt(url: list.art ?? m.firstOrNull, size: size, radius: radius, icon: list.mine ? Icons.queue_music_rounded : Icons.album_rounded);
+    }
+    return SizedBox.square(
+      dimension: size,
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: Column(children: [
+            for (final row in [m.sublist(0, 2), m.sublist(2, 4)])
+              Expanded(child: Row(children: [for (final u in row) Expanded(child: MusicArt(url: u, radius: 0))])),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _Wash extends StatelessWidget {
+  const _Wash({this.size, this.radius = 6, required this.icon, required this.colors});
+  final double? size;
+  final double radius;
+  final IconData icon;
+  final List<Color> colors;
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: size,
+        child: AspectRatio(
+          aspectRatio: 1,
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
+            ),
+            alignment: Alignment.center,
+            child: LayoutBuilder(builder: (_, c) => Icon(icon, color: Colors.white, size: c.maxWidth * .38)),
+          ),
+        ),
+      );
 }
 
 /// The art for "Liked Songs": a wash in Ink's seal colour with a heart.
@@ -49,20 +122,19 @@ class LikedArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
-    return SizedBox.square(
-      dimension: size,
-      child: AspectRatio(
-        aspectRatio: 1,
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(radius),
-            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [p.seal, Color.lerp(p.seal, p.gold, .55)!]),
-          ),
-          alignment: Alignment.center,
-          child: LayoutBuilder(builder: (_, c) => Icon(Icons.favorite_rounded, color: Colors.white, size: c.maxWidth * .38)),
-        ),
-      ),
-    );
+    return _Wash(size: size, radius: radius, icon: Icons.favorite_rounded, colors: [p.seal, Color.lerp(p.seal, p.gold, .55)!]);
+  }
+}
+
+/// The art for "Downloaded".
+class DownloadsArt extends StatelessWidget {
+  const DownloadsArt({super.key, this.size, this.radius = 6});
+  final double? size;
+  final double radius;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return _Wash(size: size, radius: radius, icon: Icons.download_rounded, colors: [Color.lerp(p.gold, Colors.black, .25)!, Color.lerp(p.seal, Colors.black, .35)!]);
   }
 }
 
@@ -92,7 +164,7 @@ class PlayCircle extends StatelessWidget {
               width: size,
               height: size,
               decoration: BoxDecoration(
-                color: h ? Color.lerp(p.seal, Colors.white, .1) : p.seal,
+                color: onTap == null ? p.raised : (h ? Color.lerp(p.seal, Colors.white, .1) : p.seal),
                 shape: BoxShape.circle,
                 boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .3), blurRadius: 12, offset: const Offset(0, 4))],
               ),
@@ -108,56 +180,631 @@ class PlayCircle extends StatelessWidget {
   }
 }
 
+/// A pill, on or off (filters).
+class MusicChip extends StatelessWidget {
+  const MusicChip({super.key, required this.label, required this.on, required this.onTap, this.icon});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+  final IconData? icon;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return Hover(
+      onTap: onTap,
+      ring: 16,
+      cursor: SystemMouseCursors.click,
+      builder: (context, h) => GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: EdgeInsets.symmetric(horizontal: icon == null ? 13 : 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: on ? p.ink : (h ? Color.lerp(p.raised, p.ink, .1) : p.raised),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (icon != null) Icon(icon, size: 16, color: on ? p.canvas : p.ink),
+            if (label.isNotEmpty) Text(label, style: InkType.label(on ? p.canvas : p.ink).copyWith(fontSize: 13)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class RowTitle extends StatelessWidget {
+  const RowTitle(this.text, {super.key, this.trailing, this.onTap});
+  final String text;
+  final String? trailing;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      Expanded(child: Text(text, style: InkType.heading(p.ink, size: 22).copyWith(fontWeight: FontWeight.w700))),
+      if (trailing != null && onTap != null)
+        Hover(
+          onTap: onTap,
+          ring: 4,
+          cursor: SystemMouseCursors.click,
+          builder: (context, h) => GestureDetector(
+            onTap: onTap,
+            child: Text(trailing!, style: InkType.label(h ? p.ink : p.inkMuted).copyWith(fontWeight: FontWeight.w700, decoration: h ? TextDecoration.underline : null)),
+          ),
+        ),
+    ]);
+  }
+}
+
+/// A sideways-scrolling row of cards.
+class CardRow extends StatelessWidget {
+  const CardRow({super.key, required this.children, this.height = 252});
+  final List<Widget> children;
+  final double height;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: height,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(top: Gap.md),
+          itemCount: children.length,
+          separatorBuilder: (_, _) => const SizedBox(width: Gap.xs),
+          itemBuilder: (_, i) => children[i],
+        ),
+      );
+}
+
+/// Cards in a grid that fills the width.
+class CardGrid extends StatelessWidget {
+  const CardGrid({super.key, required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+        final cols = (c.maxWidth / 186).floor().clamp(2, 8);
+        final w = c.maxWidth / cols;
+        return Wrap(children: [for (final ch in children) SizedBox(width: w, child: ch)]);
+      });
+}
+
+/// A cover with a title under it; the play button rises on hover.
+class MusicCard extends StatelessWidget {
+  const MusicCard({super.key, required this.art, required this.title, required this.subtitle, required this.onTap, this.onPlay, this.onMenu, this.round = false, this.width = 176});
+  final Widget art;
+  final String title, subtitle;
+  final VoidCallback onTap;
+  final VoidCallback? onPlay;
+  final void Function(Offset at)? onMenu;
+  final bool round;
+  final double? width;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return Hover(
+      onTap: onTap,
+      onMenu: onMenu,
+      ring: 8,
+      cursor: SystemMouseCursors.click,
+      builder: (context, h) => GestureDetector(
+        onTap: onTap,
+        onSecondaryTapUp: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+        child: Container(
+          width: width,
+          padding: const EdgeInsets.all(Gap.md),
+          decoration: BoxDecoration(color: h ? p.raised : null, borderRadius: BorderRadius.circular(8)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Stack(children: [
+              AspectRatio(aspectRatio: 1, child: art),
+              if (onPlay != null)
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: AnimatedSlide(
+                    offset: h ? Offset.zero : const Offset(0, .25),
+                    duration: const Duration(milliseconds: 150),
+                    child: AnimatedOpacity(opacity: h ? 1 : 0, duration: const Duration(milliseconds: 150), child: PlayCircle(onTap: onPlay, size: 44)),
+                  ),
+                ),
+            ]),
+            const SizedBox(height: Gap.sm),
+            SizedBox(
+              width: double.infinity,
+              child: Text(title, style: InkType.label(p.ink).copyWith(fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: round ? TextAlign.center : null),
+            ),
+            const SizedBox(height: 3),
+            SizedBox(
+              width: double.infinity,
+              child: Text(subtitle, style: InkType.caption(p.inkMuted), maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: round ? TextAlign.center : null),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// A card for an album or playlist.
+class ListCard extends StatelessWidget {
+  const ListCard({super.key, required this.list, this.width = 176});
+  final TrackList list;
+  final double? width;
+  @override
+  Widget build(BuildContext context) {
+    final m = App.music;
+    final kind = switch (list.kind) {
+      TrackListKind.album => 'Album',
+      TrackListKind.online || TrackListKind.playlist => 'Playlist',
+      TrackListKind.mix => 'Radio',
+    };
+    final year = list.tracks.map((t) => t.year).whereType<int>().firstOrNull;
+    return MusicCard(
+      width: width,
+      art: ListArt(list: list),
+      title: list.title,
+      subtitle: [
+        if (year != null && list.kind == TrackListKind.album) '$year',
+        list.subtitle.isEmpty ? kind : (list.kind == TrackListKind.online ? 'By ${list.subtitle}' : list.subtitle),
+      ].join(' · '),
+      onTap: () => MusicNav.openList(list),
+      onPlay: list.tracks.isEmpty ? null : () => m.playList(list.tracks, list: list),
+      onMenu: (at) => showListMenu(context, at, list),
+    );
+  }
+}
+
+/// A round card for an artist.
+class ArtistCard extends StatelessWidget {
+  const ArtistCard({super.key, required this.artist, this.width = 176});
+  final Artist artist;
+  final double? width;
+  @override
+  Widget build(BuildContext context) => MusicCard(
+        width: width,
+        round: true,
+        art: MusicArt(url: artist.art, round: true, icon: Icons.person_rounded),
+        title: artist.name,
+        subtitle: 'Artist',
+        onTap: () => MusicNav.openArtist(artist.name),
+        onPlay: () => startArtistRadio(context, artist),
+      );
+}
+
+/// Artist names; tapping one opens their page.
+class ArtistLinks extends StatelessWidget {
+  const ArtistLinks(this.artists, {super.key, required this.style, this.maxLines = 1});
+  final String artists;
+  final TextStyle style;
+  final int maxLines;
+  @override
+  Widget build(BuildContext context) {
+    final names = artists.split(', ');
+    return Text.rich(
+      TextSpan(children: [
+        for (final (i, n) in names.indexed) ...[
+          if (i > 0) const TextSpan(text: ', '),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: MusicLink(text: n, style: style, onTap: () => MusicNav.openArtist(n)),
+          ),
+        ],
+      ]),
+      style: style,
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+/// Text that underlines on hover and does something when tapped.
+class MusicLink extends StatefulWidget {
+  const MusicLink({super.key, required this.text, required this.style, required this.onTap});
+  final String text;
+  final TextStyle style;
+  final VoidCallback onTap;
+  @override
+  State<MusicLink> createState() => _MusicLinkState();
+}
+
+class _MusicLinkState extends State<MusicLink> {
+  bool _h = false;
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _h = true),
+        onExit: (_) => setState(() => _h = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: Text(
+            widget.text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: widget.style.copyWith(decoration: _h ? TextDecoration.underline : null, color: _h ? context.ink.ink : null),
+          ),
+        ),
+      );
+}
+
+String songCount(int n) => n == 1 ? '1 song' : '$n songs';
+
+String longLength(Duration d) {
+  final h = d.inHours, m = d.inMinutes % 60;
+  if (h > 0) return '$h hr $m min';
+  return '${d.inMinutes} min ${d.inSeconds % 60} sec';
+}
+
+/// "3 days ago", "Mar 4, 2026".
+String addedAgo(int? ms) {
+  if (ms == null) return '';
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  final ago = DateTime.now().difference(d);
+  if (ago.inMinutes < 1) return 'Just now';
+  if (ago.inHours < 1) return '${ago.inMinutes} min ago';
+  if (ago.inDays < 1) return '${ago.inHours} hr ago';
+  if (ago.inDays < 7) return ago.inDays == 1 ? '1 day ago' : '${ago.inDays} days ago';
+  if (ago.inDays < 28) return '${ago.inDays ~/ 7} wk ago';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${months[d.month - 1]} ${d.day}, ${d.year}';
+}
+
+// ---------------------------------------------------------------------------- song rows
+
+/// A song in a list: number (a play button on hover), art, title and artists,
+/// album, when it was added, a heart, the length, and the menu.
+class TrackRow extends StatelessWidget {
+  const TrackRow({
+    super.key,
+    required this.t,
+    required this.index,
+    required this.onPlay,
+    this.compact = false,
+    this.showAlbum = false,
+    this.showArt = true,
+    this.added,
+    this.inList,
+    this.dragHandle,
+    this.trailing,
+    this.plays,
+  });
+  final Track t;
+  final int index;
+  final VoidCallback onPlay;
+  final bool compact, showAlbum, showArt;
+
+  /// "Date added" column text; null hides the column.
+  final String? added;
+  final TrackList? inList;
+
+  /// Shown at the end while hovered when the list can be reordered.
+  final Widget? dragHandle;
+  final Widget? trailing;
+
+  /// Play count column (artist pages).
+  final int? plays;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    final m = App.music;
+    final isCurrent = m.current == t;
+    final liked = m.isLiked(t);
+    final dl = m.downloading[t.id];
+    final smart = m.recommended.contains(t.id);
+    return Hover(
+      onTap: onPlay,
+      onMenu: (at) => showTrackMenu(context, at, t, inPlaylist: inList),
+      ring: 6,
+      cursor: SystemMouseCursors.basic,
+      builder: (context, h) => GestureDetector(
+        onDoubleTap: onPlay,
+        onSecondaryTapUp: (d) => showTrackMenu(context, d.globalPosition, t, inPlaylist: inList),
+        child: Container(
+          height: 56,
+          padding: const EdgeInsets.symmetric(horizontal: Gap.md),
+          decoration: BoxDecoration(color: h ? p.raised : null, borderRadius: BorderRadius.circular(6)),
+          child: Row(children: [
+            if (!compact)
+              SizedBox(
+                width: 32,
+                child: h
+                    ? GestureDetector(
+                        onTap: isCurrent ? m.toggle : onPlay,
+                        child: Icon(isCurrent && m.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: p.ink, size: 20),
+                      )
+                    : (isCurrent && m.playing
+                        ? Icon(Icons.graphic_eq_rounded, color: p.seal, size: 18)
+                        : Text('${index + 1}', style: InkType.numeric(isCurrent ? p.seal : p.inkMuted, size: 14), textAlign: TextAlign.center)),
+              ),
+            if (!compact) const SizedBox(width: Gap.sm),
+            if (showArt) ...[
+              Stack(children: [
+                MusicArt(url: t.art, size: 40, radius: 4),
+                if (compact && h)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      onTap: isCurrent ? m.toggle : onPlay,
+                      child: Container(
+                        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(4)),
+                        child: Icon(isCurrent && m.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 22),
+                      ),
+                    ),
+                  ),
+              ]),
+              const SizedBox(width: Gap.md),
+            ],
+            Expanded(
+              flex: 5,
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  if (smart) ...[
+                    Tooltip(message: 'Added by Smart Shuffle', child: Icon(Icons.auto_awesome_rounded, size: 14, color: p.seal)),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(child: Text(t.title, style: InkType.label(isCurrent ? p.seal : p.ink), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ]),
+                const SizedBox(height: 2),
+                Row(children: [
+                  if (m.isDownloaded(t)) ...[
+                    Tooltip(message: 'Downloaded', child: Icon(Icons.arrow_circle_down_rounded, size: 14, color: p.seal)),
+                    const SizedBox(width: 4),
+                  ] else if (dl != null) ...[
+                    SizedBox.square(dimension: 12, child: CircularProgressIndicator(value: dl == 0 ? null : dl, strokeWidth: 1.6, color: p.seal)),
+                    const SizedBox(width: 5),
+                  ],
+                  Flexible(
+                    child: t.artist.isEmpty
+                        ? const Skeleton(width: 90, height: 10, radius: 3)
+                        : ArtistLinks(t.artist, style: InkType.caption(p.inkMuted)),
+                  ),
+                ]),
+              ]),
+            ),
+            if (plays != null && !compact)
+              Expanded(flex: 2, child: Text(plays == 0 ? '' : (plays == 1 ? '1 play' : '$plays plays'), style: InkType.caption(p.inkMuted))),
+            if (showAlbum && !compact)
+              Expanded(
+                flex: 4,
+                child: t.album == null
+                    ? const SizedBox()
+                    : Align(
+                        alignment: Alignment.centerLeft,
+                        child: MusicLink(text: t.album!, style: InkType.caption(p.inkMuted), onTap: () => goToAlbum(context, t)),
+                      ),
+              ),
+            if (added != null && !compact) Expanded(flex: 2, child: Text(added!, style: InkType.caption(p.inkMuted), maxLines: 1)),
+            SizedBox(
+              width: 36,
+              child: (h || liked)
+                  ? InkIconButton(
+                      icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                      tooltip: liked ? 'Remove from Liked Songs' : 'Save to Liked Songs',
+                      color: liked ? p.seal : null,
+                      size: 30,
+                      onPressed: () => m.toggleLike(t),
+                    )
+                  : null,
+            ),
+            SizedBox(width: 52, child: Text(formatDuration(t.duration), style: InkType.numeric(p.inkMuted, size: 13), textAlign: TextAlign.right)),
+            SizedBox(
+              width: 36,
+              child: h
+                  ? Builder(
+                      builder: (context) => InkIconButton(
+                        icon: Icons.more_horiz_rounded,
+                        tooltip: 'More options for ${t.title}',
+                        size: 30,
+                        onPressed: () {
+                          final box = context.findRenderObject() as RenderBox;
+                          showTrackMenu(context, box.localToGlobal(box.size.bottomLeft(Offset.zero)), t, inPlaylist: inList);
+                        },
+                      ),
+                    )
+                  : null,
+            ),
+            if (dragHandle != null) SizedBox(width: 30, child: h ? dragHandle : null),
+            ?trailing,
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------- menus and dialogs
+
+Future<void> goToAlbum(BuildContext context, Track t) async {
+  try {
+    final a = await App.music.findAlbum(t);
+    if (!context.mounted) return;
+    if (a == null) {
+      toast(context, 'Couldn’t find the album “${t.album}”.');
+    } else {
+      MusicNav.openList(a);
+    }
+  } catch (e) {
+    if (context.mounted) toast(context, '$e');
+  }
+}
+
+Future<void> copyLink(BuildContext context, String url) async {
+  await Clipboard.setData(ClipboardData(text: url));
+  if (context.mounted) toast(context, 'Link copied');
+}
+
+PopupMenuItem<String> _item(String value, IconData icon, String label) => PopupMenuItem(
+      value: value,
+      height: 40,
+      child: Row(children: [Icon(icon, size: 18), const SizedBox(width: 12), Flexible(child: Text(label))]),
+    );
+
 /// The right-click / "…" menu for a song.
-Future<void> showTrackMenu(BuildContext context, Offset at, Track t, {TrackList? inPlaylist, VoidCallback? onOpenAlbum}) async {
+Future<void> showTrackMenu(BuildContext context, Offset at, Track t, {TrackList? inPlaylist}) async {
   final m = App.music;
   final r = await showMenu<String>(
     context: context,
     position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
     items: [
-      const PopupMenuItem(value: 'next', child: Text('Play next')),
-      const PopupMenuItem(value: 'queue', child: Text('Add to queue')),
-      const PopupMenuItem(value: 'radio', child: Text('Start radio')),
+      _item('playlist', Icons.add_rounded, 'Add to playlist…'),
+      if (inPlaylist != null && inPlaylist.mine) _item('remove', Icons.remove_circle_outline_rounded, 'Remove from this playlist'),
+      _item('like', m.isLiked(t) ? Icons.favorite_rounded : Icons.favorite_border_rounded, m.isLiked(t) ? 'Remove from Liked Songs' : 'Save to Liked Songs'),
+      _item('queue', Icons.queue_music_rounded, 'Add to queue'),
+      _item('next', Icons.playlist_play_rounded, 'Play next'),
       const PopupMenuDivider(),
-      PopupMenuItem(value: 'like', child: Text(m.isLiked(t) ? 'Remove from Liked Songs' : 'Save to Liked Songs')),
-      const PopupMenuItem(value: 'playlist', child: Text('Add to playlist…')),
-      if (inPlaylist != null && inPlaylist.kind == TrackListKind.playlist)
-        PopupMenuItem(value: 'remove', child: Text('Remove from ${inPlaylist.title}')),
-      if (onOpenAlbum != null && t.albumId != null) const PopupMenuItem(value: 'album', child: Text('Go to album')),
+      _item('radio', Icons.sensors_rounded, 'Go to song radio'),
+      for (final a in t.artists.take(3)) _item('artist:$a', Icons.person_outline_rounded, t.artists.length == 1 ? 'Go to artist' : 'Go to $a'),
+      if (t.album != null) _item('album', Icons.album_outlined, 'Go to album'),
+      _item('credits', Icons.info_outline_rounded, 'View credits'),
+      const PopupMenuDivider(),
+      if (m.isDownloaded(t))
+        _item('undownload', Icons.remove_circle_outline_rounded, 'Remove download')
+      else if (!m.downloading.containsKey(t.id))
+        _item('download', Icons.download_rounded, 'Download'),
+      _item('share', Icons.link_rounded, 'Copy song link'),
     ],
   );
-  if (!context.mounted) return;
+  if (!context.mounted || r == null) return;
+  if (r.startsWith('artist:')) {
+    MusicNav.openArtist(r.substring(7));
+    return;
+  }
   switch (r) {
     case 'next':
       m.playNext(t);
       toast(context, 'Plays next: ${t.title}');
     case 'queue':
       m.addToQueue(t);
-      toast(context, 'Added to queue: ${t.title}');
+      toast(context, 'Added to queue');
     case 'radio':
       await startRadio(context, t);
     case 'like':
       m.toggleLike(t);
+      toast(context, m.isLiked(t) ? 'Added to Liked Songs' : 'Removed from Liked Songs');
     case 'playlist':
-      await addToPlaylistDialog(context, t);
+      await addToPlaylistDialog(context, [t]);
     case 'remove':
       m.removeFromPlaylist(inPlaylist!, t);
     case 'album':
-      onOpenAlbum!();
+      await goToAlbum(context, t);
+    case 'credits':
+      await showCredits(context, t);
+    case 'download':
+      m.download([t]);
+      toast(context, 'Downloading ${t.title}');
+    case 'undownload':
+      await m.removeDownloads([t]);
+    case 'share':
+      await copyLink(context, t.pageUrl);
   }
 }
+
+/// The menu for an album or playlist.
+Future<void> showListMenu(BuildContext context, Offset at, TrackList l, {VoidCallback? onDeleted}) async {
+  final m = App.music;
+  final saved = m.isSaved(l);
+  final special = l.id == 'liked' || l.id == 'downloads';
+  final r = await showMenu<String>(
+    context: context,
+    position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+    items: [
+      if (l.tracks.isNotEmpty) _item('queue', Icons.queue_music_rounded, 'Add to queue'),
+      if (l.tracks.isNotEmpty) _item('copy', Icons.playlist_add_rounded, 'Add to playlist…'),
+      if (!l.mine && !special && l.kind != TrackListKind.mix)
+        _item('save', saved ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded, saved ? 'Remove from Your Library' : 'Save to Your Library'),
+      if (l.mine) _item('edit', Icons.edit_outlined, 'Edit details'),
+      if (l.mine || saved) _item('pin', Icons.push_pin_outlined, l.pinned ? 'Unpin' : 'Pin to the top'),
+      if (l.tracks.isNotEmpty && l.id != 'downloads')
+        m.isListDownloaded(l) ? _item('undownload', Icons.remove_circle_outline_rounded, 'Remove download') : _item('download', Icons.download_rounded, 'Download'),
+      if (l.kind == TrackListKind.online || l.kind == TrackListKind.album) _item('share', Icons.link_rounded, 'Copy link'),
+      if (l.mine) const PopupMenuDivider(),
+      if (l.mine) _item('delete', Icons.delete_outline_rounded, 'Delete'),
+    ],
+  );
+  if (!context.mounted || r == null) return;
+  switch (r) {
+    case 'queue':
+      m.addAllToQueue(l.tracks);
+      toast(context, 'Added to queue');
+    case 'copy':
+      await addToPlaylistDialog(context, l.tracks);
+    case 'save':
+      m.toggleSaved(l);
+      toast(context, m.isSaved(l) ? 'Saved to Your Library' : 'Removed from Your Library');
+    case 'edit':
+      await editDetails(context, l);
+    case 'pin':
+      m.togglePin(l.mine ? l : m.savedAlbums.firstWhere((x) => x.id == l.id));
+    case 'download':
+      m.download(l.tracks);
+      toast(context, 'Downloading ${songCount(l.tracks.where((t) => !m.isDownloaded(t)).length)}');
+    case 'undownload':
+      await m.removeDownloads(l.tracks);
+    case 'share':
+      await copyLink(context, l.id.startsWith('http') ? l.id : 'https://music.youtube.com/');
+    case 'delete':
+      final ok = await confirm(context, title: 'Delete from Your Library?', body: 'This deletes ${l.title}. The songs stay on YouTube Music.', action: 'Delete');
+      if (ok) {
+        m.deletePlaylist(l);
+        onDeleted?.call();
+      }
+  }
+}
+
+Future<void> showCredits(BuildContext context, Track t) => showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: .6),
+      builder: (context) {
+        final p = context.ink;
+        Widget row(String label, String value) => Padding(
+              padding: const EdgeInsets.only(bottom: Gap.md),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: InkType.caption(p.inkMuted)),
+                const SizedBox(height: 2),
+                Text(value, style: InkType.label(p.ink)),
+              ]),
+            );
+        return Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(26, 24, 26, 18),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Credits', style: InkType.heading(p.ink, size: 22).copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: Gap.lg),
+                row('Title', t.title),
+                for (final (i, a) in t.artists.indexed) row(i == 0 ? 'Main artist' : 'Artist', a),
+                if (t.album != null) row('Album', t.album!),
+                if (t.year != null) row('Released', '${t.year}'),
+                if (t.duration != null) row('Length', formatDuration(t.duration)),
+                row('Source', 'YouTube Music'),
+                Align(alignment: Alignment.centerRight, child: InkButton(label: 'Close', style: InkButtonStyle.ghost, onPressed: () => Navigator.of(context).pop())),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
 
 Future<void> startRadio(BuildContext context, Track t) async {
   toast(context, 'Starting radio from ${t.title}…');
   try {
     final r = await App.music.radio(t);
-    await App.music.playList(r.tracks, from: r.title);
+    await App.music.playList(r.tracks, list: r);
   } catch (e) {
     if (context.mounted) toast(context, '$e');
   }
 }
 
-Future<void> addToPlaylistDialog(BuildContext context, Track t) async {
+Future<void> startArtistRadio(BuildContext context, Artist a) async {
+  toast(context, 'Starting ${a.name} Radio…');
+  try {
+    final r = await App.music.artistRadio(a);
+    await App.music.playList(r.tracks, list: r);
+  } catch (e) {
+    if (context.mounted) toast(context, '$e');
+  }
+}
+
+Future<void> addToPlaylistDialog(BuildContext context, List<Track> tracks) async {
   final m = App.music;
   final picked = await showDialog<Object>(
     context: context,
@@ -175,8 +822,7 @@ Future<void> addToPlaylistDialog(BuildContext context, Track t) async {
               _DialogRow(icon: Icons.add_rounded, label: 'New playlist', onTap: () => Navigator.of(context).pop('new')),
               Flexible(
                 child: ListView(shrinkWrap: true, children: [
-                  for (final pl in m.playlists)
-                    _DialogRow(art: pl.tracks.firstOrNull?.art, label: pl.title, onTap: () => Navigator.of(context).pop(pl)),
+                  for (final pl in m.playlists) _DialogRow(list: pl, label: pl.title, onTap: () => Navigator.of(context).pop(pl)),
                 ]),
               ),
             ]),
@@ -187,21 +833,25 @@ Future<void> addToPlaylistDialog(BuildContext context, Track t) async {
   );
   if (!context.mounted || picked == null) return;
   if (picked == 'new') {
-    final name = await askName(context, title: 'New playlist', initial: 'My playlist ${m.playlists.length + 1}');
+    final name = await askName(context, title: 'New playlist', initial: tracks.length == 1 ? tracks.first.title : 'My playlist ${m.playlists.length + 1}');
     if (name == null || !context.mounted) return;
-    final pl = m.createPlaylist(name, tracks: [t]);
+    final pl = m.createPlaylist(name, tracks: tracks);
     toast(context, 'Added to ${pl.title}');
   } else if (picked is TrackList) {
-    toast(context, m.addToPlaylist(picked, t) ? 'Added to ${picked.title}' : 'Already in ${picked.title}');
+    var n = 0;
+    for (final t in tracks) {
+      if (m.addToPlaylist(picked, t)) n++;
+    }
+    toast(context, n == 0 ? 'Already in ${picked.title}' : 'Added to ${picked.title}');
   }
 }
 
 class _DialogRow extends StatelessWidget {
-  const _DialogRow({required this.label, required this.onTap, this.icon, this.art});
+  const _DialogRow({required this.label, required this.onTap, this.icon, this.list});
   final String label;
   final VoidCallback onTap;
   final IconData? icon;
-  final String? art;
+  final TrackList? list;
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
@@ -215,9 +865,9 @@ class _DialogRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(color: h ? p.raised : null, borderRadius: BorderRadius.circular(6)),
           child: Row(children: [
-            icon != null
+            list == null
                 ? Container(width: 40, height: 40, decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(4)), child: Icon(icon, color: p.ink))
-                : MusicArt(url: art, size: 40, radius: 4, icon: Icons.queue_music_rounded),
+                : ListArt(list: list!, size: 40, radius: 4),
             const SizedBox(width: Gap.md),
             Expanded(child: Text(label, style: InkType.label(p.ink), overflow: TextOverflow.ellipsis)),
           ]),
@@ -228,7 +878,7 @@ class _DialogRow extends StatelessWidget {
 }
 
 /// Asks for a name (new or renamed playlist). Null if cancelled.
-Future<String?> askName(BuildContext context, {required String title, String initial = '', String action = 'Save'}) {
+Future<String?> askName(BuildContext context, {required String title, String initial = '', String action = 'Save', String? hint}) {
   final c = TextEditingController(text: initial)..selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
   return showDialog<String>(
     context: context,
@@ -237,13 +887,13 @@ Future<String?> askName(BuildContext context, {required String title, String ini
       final p = context.ink;
       return Dialog(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(maxWidth: 460),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(26, 24, 26, 20),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(title, style: InkType.heading(p.ink, size: 20)),
               const SizedBox(height: Gap.lg),
-              InkTextField(controller: c, autofocus: true, onSubmitted: (v) => Navigator.of(context).pop(v)),
+              InkTextField(controller: c, hint: hint, autofocus: true, onSubmitted: (v) => Navigator.of(context).pop(v)),
               const SizedBox(height: 22),
               Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 InkButton(label: 'Cancel', style: InkButtonStyle.ghost, onPressed: () => Navigator.of(context).pop()),
@@ -256,4 +906,87 @@ Future<String?> askName(BuildContext context, {required String title, String ini
       );
     },
   );
+}
+
+/// Edits a playlist's name and description.
+Future<void> editDetails(BuildContext context, TrackList l) async {
+  final name = TextEditingController(text: l.title);
+  final desc = TextEditingController(text: l.description);
+  final ok = await showDialog<bool>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: .6),
+    builder: (context) {
+      final p = context.ink;
+      return Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(26, 24, 26, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Edit details', style: InkType.heading(p.ink, size: 22).copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: Gap.lg),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                ListArt(list: l, size: 150),
+                const SizedBox(width: Gap.lg),
+                Expanded(
+                  child: Column(children: [
+                    InkTextField(controller: name, hint: 'Name', autofocus: true),
+                    const SizedBox(height: Gap.md),
+                    TextField(
+                      controller: desc,
+                      maxLines: 4,
+                      style: InkType.label(p.ink),
+                      decoration: InputDecoration(
+                        hintText: 'Add an optional description',
+                        hintStyle: InkType.label(p.inkFaint),
+                        filled: true,
+                        fillColor: p.surface.withValues(alpha: .8),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: p.hairline)),
+                      ),
+                    ),
+                  ]),
+                ),
+              ]),
+              const SizedBox(height: 22),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                InkButton(label: 'Cancel', style: InkButtonStyle.ghost, onPressed: () => Navigator.of(context).pop(false)),
+                const SizedBox(width: Gap.sm),
+                InkButton(label: 'Save', style: InkButtonStyle.primary, onPressed: () => Navigator.of(context).pop(true)),
+              ]),
+            ]),
+          ),
+        ),
+      );
+    },
+  );
+  if (ok == true) App.music.editPlaylist(l, name: name.text, description: desc.text);
+}
+
+/// Pick a sleep timer.
+Future<void> sleepTimerMenu(BuildContext context, Offset at) async {
+  final m = App.music;
+  const options = [5, 10, 15, 30, 45, 60];
+  final r = await showMenu<int>(
+    context: context,
+    position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+    items: [
+      PopupMenuItem(
+        enabled: false,
+        height: 32,
+        child: Text(m.sleepAt != null ? 'Stops at ${TimeOfDay.fromDateTime(m.sleepAt!).format(context)}' : (m.sleepAfterSong ? 'Stops after this song' : 'Sleep timer')),
+      ),
+      for (final o in options) PopupMenuItem(value: o, height: 38, child: Text(o == 60 ? '1 hour' : '$o minutes')),
+      const PopupMenuItem(value: -1, height: 38, child: Text('End of song')),
+      if (m.sleepSet) const PopupMenuItem(value: 0, height: 38, child: Text('Turn off timer')),
+    ],
+  );
+  if (r == null) return;
+  if (r == 0) {
+    m.setSleepTimer(null);
+  } else if (r == -1) {
+    m.setSleepTimer(null, endOfSong: true);
+  } else {
+    m.setSleepTimer(Duration(minutes: r));
+  }
+  if (context.mounted) toast(context, r == 0 ? 'Sleep timer off' : (r == -1 ? 'Music stops after this song' : 'Music stops in ${r == 60 ? '1 hour' : '$r minutes'}'));
 }

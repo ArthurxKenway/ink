@@ -54,4 +54,26 @@ void main() {
     print('radio ${sw.elapsedMilliseconds} ms: ${mix.map((t) => '${t.title} — ${t.artist}').take(4)}');
     expect(mix.length, greaterThan(3));
   }, skip: skip, timeout: const Timeout(Duration(minutes: 3)));
+
+  test('videos, playlists and a download', () async {
+    final sw = Stopwatch()..start();
+    final videos = await yt.searchVideos('daft punk', limit: 4);
+    print('videos ${sw.elapsedMilliseconds} ms: ${videos.map((v) => v.title).take(2)}');
+    expect(videos, isNotEmpty);
+
+    sw.reset();
+    final urls = await yt.searchPlaylists('lofi', limit: 3);
+    final lists = await yt.playlists(urls, limit: 20).toList();
+    print('playlists ${sw.elapsedMilliseconds} ms: ${lists.map((l) => '${l.title} by ${l.subtitle} (${l.tracks.length})')}');
+    expect(lists, isNotEmpty);
+
+    sw.reset();
+    final dir = Directory.systemTemp.createTempSync('ink-music-');
+    final progress = <double>[];
+    final path = await yt.download('4D7u5KF7SP8', dir.path.replaceAll(r'\', '/'), onProgress: progress.add);
+    print('download ${sw.elapsedMilliseconds} ms: $path, ${File(path).lengthSync()} bytes, ${progress.length} progress updates');
+    expect(File(path).existsSync(), isTrue);
+    expect(progress.last, 1.0);
+    dir.deleteSync(recursive: true);
+  }, skip: skip, timeout: const Timeout(Duration(minutes: 3)));
 }
