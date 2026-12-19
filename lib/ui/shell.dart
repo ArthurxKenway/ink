@@ -360,7 +360,7 @@ class _TopBar extends StatelessWidget {
       height: compact ? 52 : 72,
       child: Row(children: [
         SizedBox(width: Gap.page),
-        const Wordmark(size: 28),
+        const IgnorePointer(child: Wordmark(size: 28)),
         const SizedBox(width: 32),
         if (!compact)
           Expanded(
@@ -401,7 +401,7 @@ class _TopBar extends StatelessWidget {
               ? Padding(padding: const EdgeInsets.only(right: 16), child: Icon(Icons.sports_esports_rounded, size: 20, color: p.ink.withValues(alpha: .8)))
               : const SizedBox.shrink(),
         ),
-        const _Clock(),
+        const IgnorePointer(child: _Clock()),
         if (hasWindowChrome) ...[
           const SizedBox(width: 16),
           WinButton(icon: Icons.remove_rounded, onTap: () => windowManager.minimize()),
@@ -415,29 +415,28 @@ class _TopBar extends StatelessWidget {
           SizedBox(width: Gap.page),
       ]),
     );
-    final decorated = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Colors.black.withValues(alpha: .45), Colors.black.withValues(alpha: 0)],
-        ),
+    final shade = BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.black.withValues(alpha: .45), Colors.black.withValues(alpha: 0)],
       ),
-      child: bar,
     );
-    if (!hasWindowChrome) return decorated;
-    // The window moves (and maximizes on double-click) only from the bar's empty
-    // parts: tabs and buttons sit on top and take their own clicks, so a quick
-    // second click on a tab never resizes the window.
+    if (!hasWindowChrome) return DecoratedBox(decoration: shade, child: bar);
+    // The window moves (and maximizes on double-click) from the bar's empty parts:
+    // tabs and buttons sit on top and take their own clicks, so a quick second click
+    // on a tab never resizes the window. The shade is painted by the drag area
+    // itself: a decorated box on top would take every click across the bar.
     return Stack(children: [
       Positioned.fill(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onPanStart: (_) => windowManager.startDragging(),
           onDoubleTap: () async => await windowManager.isMaximized() ? windowManager.unmaximize() : windowManager.maximize(),
+          child: DecoratedBox(decoration: shade),
         ),
       ),
-      decorated,
+      bar,
     ]);
   }
 }

@@ -58,6 +58,14 @@ class Game {
     this.startedAt,
     this.finishedAt,
     this.notes = '',
+    this.myName,
+    this.myCover,
+    this.myHero,
+    this.myLogo,
+    this.heroY = -1,
+    this.dim = 0,
+    this.accent,
+    this.textTitle = false,
   }) : addedAt = addedAt ?? DateTime.now();
 
   /// Stable id: `steam:1091500`, `gog:1698970154`, `epic:<AppName>`, `exe:<path>`.
@@ -106,6 +114,40 @@ class Game {
   DateTime? startedAt;
   DateTime? finishedAt;
   String notes;
+
+  // Your own look for the game (set on its page with Customize). Kept apart from
+  // the art and name a scan finds, so a rescan never undoes them.
+  String? myName;
+  String? myCover;
+  String? myHero; // the background across the top of its page
+  String? myLogo;
+
+  /// Which part of the background shows: -1 its top, 0 its middle, 1 its foot.
+  double heroY;
+
+  /// How much darker the background is drawn, 0 to .8.
+  double dim;
+
+  /// The Play button's colour (ARGB), or null for green.
+  int? accent;
+
+  /// Shows the name in big letters instead of the logo.
+  bool textTitle;
+
+  String get title => myName?.trim().isNotEmpty == true ? myName!.trim() : name;
+  String? get coverArt => myCover ?? cover;
+  String? get heroArt => myHero ?? hero;
+  String? get logoArt => myLogo ?? logo;
+  bool get customized => myName != null || myCover != null || myHero != null || myLogo != null || heroY != -1 || dim != 0 || accent != null || textTitle;
+
+  /// Back to what Ink found.
+  void resetLook() {
+    myName = myCover = myHero = myLogo = null;
+    heroY = -1;
+    dim = 0;
+    accent = null;
+    textTitle = false;
+  }
 
   int get minutes => math.max(playMinutes, platformMinutes);
 
@@ -169,6 +211,14 @@ class Game {
         if (startedAt != null) 'startedAt': startedAt!.toIso8601String(),
         if (finishedAt != null) 'finishedAt': finishedAt!.toIso8601String(),
         if (notes.isNotEmpty) 'notes': notes,
+        if (myName != null) 'myName': myName,
+        if (myCover != null) 'myCover': myCover,
+        if (myHero != null) 'myHero': myHero,
+        if (myLogo != null) 'myLogo': myLogo,
+        if (heroY != -1) 'heroY': heroY,
+        if (dim != 0) 'dim': dim,
+        if (accent != null) 'accent': accent,
+        if (textTitle) 'textTitle': true,
       };
 
   static DateTime? _d(Object? v) => v is String ? DateTime.tryParse(v) : null;
@@ -203,6 +253,14 @@ class Game {
         startedAt: _d(j['startedAt']),
         finishedAt: _d(j['finishedAt']),
         notes: j['notes'] as String? ?? '',
+        myName: j['myName'] as String?,
+        myCover: j['myCover'] as String?,
+        myHero: j['myHero'] as String?,
+        myLogo: j['myLogo'] as String?,
+        heroY: (j['heroY'] as num?)?.toDouble() ?? -1,
+        dim: (j['dim'] as num?)?.toDouble() ?? 0,
+        accent: (j['accent'] as num?)?.toInt(),
+        textTitle: j['textTitle'] == true,
       );
 }
 

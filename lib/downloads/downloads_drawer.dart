@@ -178,7 +178,7 @@ class DownloadRow extends StatelessWidget {
     final g = await pickGameExe(initialDirectory: item.mainPath ?? item.dir);
     if (g == null) return;
     App.games.add(g);
-    if (context.mounted) toast(context, 'Added “${g.name}” to Games');
+    if (context.mounted) toast(context, 'Added “${g.title}” to Games');
   }
 
   @override

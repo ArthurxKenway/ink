@@ -262,6 +262,14 @@ class Games extends ChangeNotifier {
             ..finishedAt = g.finishedAt ?? have.finishedAt
             ..notes = g.notes.isNotEmpty ? g.notes : have.notes
             ..hidden = g.hidden
+            ..myName = g.myName ?? have.myName
+            ..myCover = g.myCover ?? have.myCover
+            ..myHero = g.myHero ?? have.myHero
+            ..myLogo = g.myLogo ?? have.myLogo
+            ..heroY = g.customized ? g.heroY : have.heroY
+            ..dim = g.customized ? g.dim : have.dim
+            ..accent = g.accent ?? have.accent
+            ..textTitle = g.customized ? g.textTitle : have.textTitle
             ..playMinutes = g.playMinutes > have.playMinutes ? g.playMinutes : have.playMinutes;
         }
         n++;

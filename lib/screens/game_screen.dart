@@ -7,6 +7,7 @@ import '../games/scan.dart' show openFolder;
 import '../theme/ink_theme.dart';
 import '../ui/art.dart';
 import '../ui/primitives.dart';
+import 'game_look.dart';
 
 /// One game: its art across the top, Play, your playtime and your list.
 class GameScreen extends StatelessWidget {
@@ -26,7 +27,7 @@ class GameScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
-    Spotlight.show(game.cover ?? game.header);
+    Spotlight.show(game.coverArt ?? game.header);
     return ListenableBuilder(
       listenable: App.games,
       builder: (context, _) {
@@ -39,7 +40,7 @@ class GameScreen extends StatelessWidget {
         Future<void> play() async {
           try {
             await App.games.play(g);
-            if (context.mounted) toast(context, 'Starting ${g.name}…');
+            if (context.mounted) toast(context, 'Starting ${g.title}…');
           } catch (e) {
             if (context.mounted) toast(context, '$e');
           }
@@ -67,8 +68,9 @@ class GameScreen extends StatelessWidget {
                     stops: [0, .55, 1],
                   ).createShader(r),
                   child: Stack(fit: StackFit.expand, children: [
-                    BlurArt(sources: [g.cover, g.header], sigma: 30),
-                    ArtImage(sources: [g.hero, g.header], title: g.name, alignment: Alignment.topCenter, fallback: const SizedBox()),
+                    BlurArt(sources: [g.myHero, g.coverArt, g.header], sigma: 30),
+                    ArtImage(sources: [g.heroArt, g.header], title: g.title, alignment: Alignment(0, g.heroY), fallback: const SizedBox()),
+                    if (g.dim > 0) ColoredBox(color: Colors.black.withValues(alpha: g.dim.clamp(0, .8))),
                     DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
@@ -87,6 +89,11 @@ class GameScreen extends StatelessWidget {
                   child: BackLink(onTap: () => Navigator.of(context).maybePop()),
                 ),
                 Positioned(
+                  right: Gap.page,
+                  top: 10,
+                  child: InkButton(label: 'Customize', icon: Icons.palette_outlined, dense: true, onPressed: () => showGameLook(context, g)),
+                ),
+                Positioned(
                   left: Gap.page,
                   right: Gap.page,
                   bottom: 18,
@@ -95,11 +102,11 @@ class GameScreen extends StatelessWidget {
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: 460, maxHeight: heroH * .38),
                       child: ArtImage(
-                        sources: [g.logo],
+                        sources: [if (!g.textTitle) g.logoArt],
                         fit: BoxFit.contain,
                         alignment: Alignment.bottomLeft,
                         fallback: Text(
-                          g.name,
+                          g.title,
                           maxLines: 2,
                           style: InkType.display(Colors.white, size: 48).copyWith(
                             fontWeight: FontWeight.w900,
@@ -116,7 +123,7 @@ class GameScreen extends StatelessWidget {
             Padding(
               padding: EdgeInsets.fromLTRB(Gap.page, 8, Gap.page, 0),
               child: Wrap(spacing: 36, runSpacing: 18, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                _PlayButton(running: running, enabled: g.installed || g.exe != null || g.launchUri != null, onPressed: play),
+                _PlayButton(color: g.accent == null ? null : Color(g.accent!), running: running, enabled: g.installed || g.exe != null || g.launchUri != null, onPressed: play),
                 for (final (k, v) in stats)
                   Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text(k, style: InkType.label(p.inkFaint).copyWith(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.2)),
@@ -157,7 +164,7 @@ class GameScreen extends StatelessWidget {
                   onPressed: () {
                     App.games.remove(g);
                     Navigator.of(context).maybePop();
-                    toast(context, g.source == GameSource.manual ? 'Removed “${g.name}”' : 'Hid “${g.name}”', action: 'Undo', onAction: () => App.games.add(g));
+                    toast(context, g.source == GameSource.manual ? 'Removed “${g.title}”' : 'Hid “${g.title}”', action: 'Undo', onAction: () => App.games.add(g));
                   },
                 ),
               ]),
@@ -170,14 +177,15 @@ class GameScreen extends StatelessWidget {
 }
 
 class _PlayButton extends StatelessWidget {
-  const _PlayButton({required this.running, required this.enabled, required this.onPressed});
+  const _PlayButton({this.color, required this.running, required this.enabled, required this.onPressed});
+  final Color? color;
   final bool running;
   final bool enabled;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    const green = Color(0xFF3FBF5F);
+    final green = color ?? const Color(0xFF3FBF5F);
     return Hover(
       onTap: enabled ? onPressed : null,
       autofocus: true,

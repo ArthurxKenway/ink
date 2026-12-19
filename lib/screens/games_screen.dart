@@ -25,7 +25,7 @@ class _GamesScreenState extends State<GamesScreen> {
     final g = await pickGameExe();
     if (g == null) return;
     App.games.add(g);
-    if (context.mounted) toast(context, 'Added “${g.name}”');
+    if (context.mounted) toast(context, 'Added “${g.title}”');
   }
 
   Future<void> _scan(BuildContext context) async {
@@ -49,7 +49,7 @@ class _GamesScreenState extends State<GamesScreen> {
                   : ListView(shrinkWrap: true, children: [
                       for (final g in l)
                         ListTile(
-                          title: Text(g.name),
+                          title: Text(g.title),
                           subtitle: Text(g.source.label),
                           trailing: TextButton(onPressed: () => App.games.edit(g, (g) => g.hidden = false), child: const Text('Show')),
                         ),
@@ -86,7 +86,7 @@ class _GamesScreenState extends State<GamesScreen> {
             .where((g) =>
                 (status == null || g.listStatus == status) &&
                 (!installedOnly || g.installed) &&
-                (q.isEmpty || g.name.toLowerCase().contains(q) || g.genres.any((x) => x.toLowerCase().contains(q))))
+                (q.isEmpty || g.title.toLowerCase().contains(q) || g.genres.any((x) => x.toLowerCase().contains(q))))
             .toList();
         final hours = everything.fold<int>(0, (n, g) => n + g.minutes) / 60;
         final hidden = games.hiddenGames.length;
@@ -185,7 +185,7 @@ class GameTile extends StatelessWidget {
       onTap: onTap,
       zoom: true,
       ring: 10,
-      onFocus: () => Spotlight.show(g.cover ?? g.header),
+      onFocus: () => Spotlight.show(g.coverArt ?? g.header),
       cursor: SystemMouseCursors.click,
       builder: (context, h) => GestureDetector(
         onTap: onTap,
@@ -229,7 +229,7 @@ class GameTile extends StatelessWidget {
           ),
           if (showName) ...[
             const SizedBox(height: 10),
-            Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.title(h ? p.ink : p.ink.withValues(alpha: .85)).copyWith(fontSize: 14)),
+            Text(g.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.title(h ? p.ink : p.ink.withValues(alpha: .85)).copyWith(fontSize: 14)),
             const SizedBox(height: 2),
             Text(
               g.playtimeLabel ?? g.listStatus.label,
@@ -252,23 +252,23 @@ class GameCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = game;
-    final wide = g.header ?? g.hero;
+    final wide = g.header ?? g.heroArt;
     final fallback = wide == null
-        ? TitleCard(title: g.name, icon: Icons.sports_esports_rounded)
+        ? TitleCard(title: g.title, icon: Icons.sports_esports_rounded)
         : Stack(fit: StackFit.expand, children: [
             BlurArt(sources: [wide]),
             ColoredBox(color: Colors.black.withValues(alpha: .35)),
-            Center(child: ArtImage(sources: [wide], fit: BoxFit.fitWidth, title: g.name, fallback: const SizedBox())),
+            Center(child: ArtImage(sources: [wide], fit: BoxFit.fitWidth, title: g.title, fallback: const SizedBox())),
             Positioned(
               left: 12,
               right: 12,
               bottom: 12,
-              child: Text(g.name,
+              child: Text(g.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: InkType.heading(Colors.white, size: 15).copyWith(fontWeight: FontWeight.w800, height: 1.15)),
             ),
           ]);
-    return ArtImage(sources: [g.cover], title: g.name, cacheWidth: 400, fallback: fallback);
+    return ArtImage(sources: [g.coverArt], title: g.title, cacheWidth: 400, fallback: fallback);
   }
 }

@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/services.dart';
 import '../sources/source.dart';
 import '../theme/ink_theme.dart';
+import '../ui/art.dart';
 import '../ui/cover.dart';
 import '../ui/primitives.dart';
 import '../ui/shell.dart';
@@ -34,11 +35,23 @@ class _EntryScreenState extends State<EntryScreen> {
   bool summaryOpen = false;
   InkSource? _source;
 
+  /// A wide background and title logo from your addons, when one knows this title.
+  ({String? background, String? logo})? _art;
+
   @override
   void initState() {
     super.initState();
     App.library.clearFresh(widget.entry.key);
     _load();
+    _findArt();
+  }
+
+  Future<void> _findArt() async {
+    if (entry.kind != MediaKind.anime) return;
+    try {
+      final a = await App.addons.showcase(entry.title);
+      if (mounted && a != null) setState(() => _art = a);
+    } catch (_) {}
   }
 
   void _menu(String v) {
@@ -114,7 +127,15 @@ class _EntryScreenState extends State<EntryScreen> {
           children: [
             // The cover, painted large into the canvas: a blurred wash across the
             // top and the picture itself bleeding in from the right edge.
-            if (entry.cover != null) ...[
+            if (_art?.background != null)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: 560,
+                child: _Backdrop(url: _art!.background!),
+              )
+            else if (entry.cover != null) ...[
               // Plain paint only (no masks): this sits under every frame of the embers.
               Positioned(
                 top: 0,
@@ -282,6 +303,17 @@ class _EntryScreenState extends State<EntryScreen> {
       children: [
         const SizedBox(height: 6),
         if (over.isNotEmpty) ...[Text(over.toUpperCase(), style: InkType.label(p.inkMuted).copyWith(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.6)), const SizedBox(height: 14)],
+        if (_art?.logo != null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440, maxHeight: 150),
+            child: ArtImage(
+              sources: [_art!.logo],
+              fit: BoxFit.contain,
+              alignment: Alignment.centerLeft,
+              fallback: SelectableText(entry.title, style: InkType.display(p.ink, size: 40).copyWith(fontWeight: FontWeight.w800, height: 1.08)),
+            ),
+          )
+        else
         SelectableText(entry.title, style: InkType.display(p.ink, size: entry.title.length > 60 ? 30 : (entry.title.length > 32 ? 36 : 44)).copyWith(fontWeight: FontWeight.w800, height: 1.08, letterSpacing: -.4)),
         if (author.isNotEmpty) ...[
           const SizedBox(height: 10),
@@ -516,5 +548,40 @@ class _UnitRow extends StatelessWidget {
   static String _date(String raw) {
     final t = DateTime.tryParse(raw);
     return t == null ? (raw.length > 16 ? raw.substring(0, 16) : raw) : relativeTime(t);
+  }
+}
+
+
+/// The title's wide background across the top of the page, fading into it.
+class _Backdrop extends StatelessWidget {
+  const _Backdrop({required this.url});
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    return IgnorePointer(
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (r) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.white, Colors.white, Colors.transparent],
+          stops: [0, .5, 1],
+        ).createShader(r),
+        child: Stack(fit: StackFit.expand, children: [
+          ArtImage(sources: [url], alignment: Alignment.topCenter, fallback: const SizedBox()),
+          // Darker on the left, where the cover and words sit.
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [p.canvas.withValues(alpha: .92), p.canvas.withValues(alpha: .55), p.canvas.withValues(alpha: .15)],
+                stops: const [0, .45, 1],
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
   }
 }

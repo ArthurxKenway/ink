@@ -87,6 +87,22 @@ Future<String?> openTextFile({List<String> extensions = const ['json'], String l
   return utf8.decode(bytes, allowMalformed: true);
 }
 
+/// A picture the user picks, copied into Ink's own folder so it stays when the
+/// original moves. Returns its new path.
+Future<String?> pickImageFile({String folder = 'art'}) async {
+  final f = await openFile(acceptedTypeGroups: const [
+    XTypeGroup(label: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']),
+  ]);
+  if (f == null) return null;
+  final base = await getApplicationSupportDirectory();
+  final dir = Directory(p.join(base.path, 'data', folder));
+  await dir.create(recursive: true);
+  final ext = p.extension(f.path).toLowerCase();
+  final out = File(p.join(dir.path, '${DateTime.now().microsecondsSinceEpoch}$ext'));
+  await out.writeAsBytes(await f.readAsBytes(), flush: true);
+  return out.path;
+}
+
 Future<void> revealFile(String path) async {
   if (Platform.isWindows) {
     await Process.run('explorer.exe', ['/select,', path]);

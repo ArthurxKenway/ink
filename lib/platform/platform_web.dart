@@ -107,6 +107,8 @@ Future<String?> saveTextFile(String suggestedName, String content,
     throw UnsupportedError('Saving files needs the app.');
 Future<String?> openTextFile({List<String> extensions = const ['json'], String label = 'Ink backup'}) async =>
     throw UnsupportedError('Opening files needs the app.');
+Future<String?> pickImageFile({String folder = 'art'}) async => null;
+
 Future<void> revealFile(String path) async {}
 
 /// Browsers resolve names themselves; nothing to switch here.

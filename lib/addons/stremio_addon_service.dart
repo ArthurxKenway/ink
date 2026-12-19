@@ -549,6 +549,76 @@ class StremioAddonService extends ChangeNotifier {
     return null;
   }
 
+  // ------------------------------------------------------------- showcase art
+
+  final Map<String, ({String? background, String? logo})> _showcase = {};
+  bool _showcaseLoaded = false;
+  static const _showcaseKey = 'showcase-art';
+
+  static String _norm(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp(r'\((tv|dub|sub|uncensored)\)|\b(season|part)\s*\d+\b|\b(dub|sub)\b'), ' ')
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim();
+
+  /// A wide background and title logo for something from an extension (an anime,
+  /// a novel), found by its name in your own addons' search. Remembered, so each
+  /// title is looked up once. Null when no addon knows it.
+  Future<({String? background, String? logo})?> showcase(String title) async {
+    final key = _norm(title);
+    if (key.isEmpty) return null;
+    if (!_showcaseLoaded) {
+      _showcaseLoaded = true;
+      final j = await _store.readJson(_showcaseKey);
+      if (j is Map) {
+        j.forEach((k, v) {
+          if (v is Map) _showcase['$k'] = (background: v['b'] as String?, logo: v['l'] as String?);
+        });
+      }
+    }
+    final known = _showcase[key];
+    if (known != null) return known.background == null && known.logo == null ? null : known;
+    final targets = [
+      for (final a in _addons)
+        for (final c in a.catalogs)
+          if (c.searchable && (c.type == 'series' || c.type == 'movie' || c.type == 'anime')) (a, c),
+    ];
+    if (targets.isEmpty) return null;
+    AddonMeta? best;
+    var bestScore = 0;
+    final results = await Future.wait([
+      for (final (a, c) in targets) catalog(a, c, search: title).timeout(timeout).catchError((_) => <AddonMeta>[]),
+    ]);
+    for (final l in results) {
+      for (final m in l.take(8)) {
+        final n = _norm(m.name);
+        final score = n == key ? 3 : (n.startsWith(key) || key.startsWith(n) ? 2 : 0);
+        if (score == 0) continue;
+        final withArt = score * 2 + (m.background != null ? 1 : 0);
+        if (withArt > bestScore) {
+          bestScore = withArt;
+          best = m;
+        }
+      }
+    }
+    // Nothing came back at all (offline?): ask again next time.
+    if (results.every((l) => l.isEmpty)) return null;
+    var bg = best?.background, logo = best?.logo;
+    if (best != null && (bg == null || logo == null)) {
+      try {
+        final full = await meta(best.type, best.id);
+        bg ??= full?.background;
+        logo ??= full?.logo;
+      } catch (_) {}
+    }
+    final r = (background: bg, logo: logo);
+    _showcase[key] = r;
+    _store.writeLater(_showcaseKey, () => {
+          for (final e in _showcase.entries) e.key: {'b': e.value.background, 'l': e.value.logo},
+        });
+    return bg == null && logo == null ? null : r;
+  }
+
   bool get hasMetaAddon => _addons.any((a) => a.resources.any((r) => r.name == 'meta'));
 
   // ------------------------------------------------------------- backup

@@ -30,7 +30,7 @@ class _Item {
   final String key;
   final DateTime when;
 
-  String get name => item?.entry.title ?? game!.name;
+  String get name => item?.entry.title ?? game!.title;
 
   String get kindLabel => game != null
       ? 'GAME'
@@ -61,9 +61,9 @@ class _Item {
   void spotlight({bool now = false}) {
     final g = game;
     if (g == null) return Spotlight.show(item!.entry.cover, headers: item!.entry.coverHeaders, now: now);
-    final wide = g.hero ?? g.header;
+    final wide = g.heroArt ?? g.header;
     if (wide != null) return Spotlight.show(wide, wide: true, now: now);
-    Spotlight.show(g.cover, now: now);
+    Spotlight.show(g.coverArt, now: now);
   }
 
   void open(BuildContext context) {
@@ -259,7 +259,7 @@ class _HeroContent extends StatelessWidget {
             ? () async {
                 try {
                   await App.games.play(g);
-                  if (context.mounted) toast(context, 'Starting ${g.name}…');
+                  if (context.mounted) toast(context, 'Starting ${g.title}…');
                 } catch (e) {
                   if (context.mounted) toast(context, '$e');
                 }
