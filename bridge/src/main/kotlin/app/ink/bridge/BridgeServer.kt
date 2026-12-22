@@ -343,9 +343,10 @@ class BridgeServer(
                     val input = bodyObject(ex).toSManga()
                     val result = source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = false).manga()
                     // Detail parsers often leave url/title unset; Mihon keeps the caller's values.
-                    if (runCatching { result.url }.isFailure) result.url = input.url
+                    if (runCatching { result.url }.getOrNull().isNullOrBlank()) result.url = input.url
                     if (runCatching { result.title }.getOrNull().isNullOrBlank()) result.title = input.title
                     if (result.thumbnail_url == null) result.thumbnail_url = input.thumbnail_url
+                    if (result.memo.isEmpty() && input.memo.isNotEmpty()) result.memo = input.memo
                     result.initialized = true
                     result.toJson()
                 }
@@ -430,7 +431,7 @@ class BridgeServer(
                     val input = bodyObject(ex).toSAnime()
                     val result = details(source, input)
                     // Detail parsers often leave url/title unset; Aniyomi keeps the caller's values.
-                    if (runCatching { result.url }.isFailure) result.url = input.url
+                    if (runCatching { result.url }.getOrNull().isNullOrBlank()) result.url = input.url
                     if (runCatching { result.title }.getOrNull().isNullOrBlank()) result.title = input.title
                     if (result.thumbnail_url == null) result.thumbnail_url = input.thumbnail_url
                     if (result.memo.isEmpty() && input.memo.isNotEmpty()) result.memo = input.memo

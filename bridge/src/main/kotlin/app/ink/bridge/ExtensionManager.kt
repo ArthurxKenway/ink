@@ -1,7 +1,5 @@
 package app.ink.bridge
 
-import com.googlecode.d2j.dex.BaseDexExceptionHandler
-import com.googlecode.d2j.dex.Dex2jar
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.AnimeSourceFactory
@@ -389,20 +387,7 @@ class ExtensionManager(private val root: File) {
 
     private fun dex2jar(apk: File, out: File) {
         try {
-            val handler = BaseDexExceptionHandler()
-            Dex2jar.from(apk.readBytes())
-                .withExceptionHandler(handler)
-                .reUseReg(false)
-                .topoLogicalSort()
-                .skipDebug(true)
-                .optimizeSynchronized(false)
-                .printIR(false)
-                .noCode(false)
-                .skipExceptions(false)
-                .dontSanitizeNames(true)
-                // Dalvik code has no stack map frames; class files for Java 7+ need them to verify.
-                .computeFrames(true)
-                .to(out.toPath())
+            DexToJar.convert(apk, out)
         } catch (e: Exception) {
             out.delete()
             throw BridgeError(500, "internal", "dex2jar could not convert the APK: ${e.message}")

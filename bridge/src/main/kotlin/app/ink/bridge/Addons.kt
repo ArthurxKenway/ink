@@ -4,8 +4,6 @@ import app.ink.bridge.compat.AndroidHost
 import app.ink.bridge.spi.AddonException
 import app.ink.bridge.spi.AddonHost
 import app.ink.bridge.spi.BridgeAddon
-import com.googlecode.d2j.dex.BaseDexExceptionHandler
-import com.googlecode.d2j.dex.Dex2jar
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -104,18 +102,7 @@ object Addons {
 
         override fun dexToJar(input: File, output: File) {
             try {
-                Dex2jar.from(input.readBytes())
-                    .withExceptionHandler(BaseDexExceptionHandler())
-                    .reUseReg(false)
-                    .topoLogicalSort()
-                    .skipDebug(true)
-                    .optimizeSynchronized(false)
-                    .printIR(false)
-                    .noCode(false)
-                    .skipExceptions(false)
-                    .dontSanitizeNames(true)
-                    .computeFrames(true) // Dalvik code has no stack map frames
-                    .to(output.toPath())
+                DexToJar.convert(input, output)
             } catch (e: Exception) {
                 output.delete()
                 throw AddonException(500, "internal", "dex2jar could not convert ${input.name}: ${e.message}", e)

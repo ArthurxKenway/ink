@@ -172,10 +172,10 @@ class AniyomiSource extends AnimeSource {
       );
 
   Map<String, dynamic> _sanime(Entry e) => {
-        'url': e.path,
         'title': e.title,
         'thumbnail_url': e.cover,
         ...e.extra,
+        'url': e.path, // last: details may come back without one
       };
 
   CatalogPage _page(dynamic r) {
@@ -293,10 +293,10 @@ class MihonSource extends MangaSource {
       );
 
   Map<String, dynamic> _smanga(Entry e) => {
-        'url': e.path,
         'title': e.title,
         'thumbnail_url': e.cover,
         ...e.extra,
+        'url': e.path, // last: details may come back without one
       };
 
   CatalogPage _page(dynamic r) {

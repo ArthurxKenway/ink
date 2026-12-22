@@ -194,7 +194,7 @@ class Settings extends ChangeNotifier {
   /// Download new versions of Ink by themselves and install them when Ink closes.
   bool autoUpdate = true;
 
-  /// The last "What's new" window shown (see whats_new.dart).
+  /// The last version whose patch notes were shown (see whats_new.dart).
   String? whatsNewSeen;
 
   /// The manga reader's layout (MangaMode name) and its long strip's width.
