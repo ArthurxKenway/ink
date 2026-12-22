@@ -582,12 +582,15 @@ class _ReposState extends State<_Repos> {
           : App.settings.reposFor(widget.kind);
   bool get _lnReader => widget.kind == MediaKind.novel && !widget.ireader && !widget.shosetsu;
 
+  /// Aniyomi and Mihon repositories, which may also be Mihon's newer index.pb.
+  bool get _apkRepo => widget.kind != MediaKind.novel && !widget.cloudstream;
+
   void _add() {
     var url = _c.text.trim();
     if (url.isEmpty) return;
     // A Shosetsu repository may be given by its folder; its index is index.json there.
     if (widget.shosetsu && Uri.tryParse(url)?.hasScheme == true) url = shosetsuIndexUrl(url);
-    final ok = Uri.tryParse(url)?.hasScheme == true && url.endsWith('.json');
+    final ok = Uri.tryParse(url)?.hasScheme == true && (url.endsWith('.json') || (_apkRepo && url.endsWith('.pb')));
     if (!ok) {
       toast(
           context,
@@ -597,7 +600,9 @@ class _ReposState extends State<_Repos> {
                   ? 'Paste the full URL to a Cloudstream repo.json (or plugins.json) file.'
                   : widget.shosetsu
                   ? 'Paste the URL of a Shosetsu repository or its index.json file.'
-                  : 'Paste the full URL to an index.min.json file.');
+                  : _apkRepo
+                      ? 'Paste the full URL to an index.min.json or index.pb file.'
+                      : 'Paste the full URL to an index.min.json file.');
       return;
     }
     if (repos.contains(url)) return;
@@ -659,7 +664,9 @@ class _ReposState extends State<_Repos> {
                     ? 'https://…/repo.json'
                     : widget.shosetsu
                         ? 'https://…/index.json'
-                        : 'https://…/index.min.json',
+                        : widget.kind == MediaKind.manga
+                            ? 'https://…/index.min.json or index.pb'
+                            : 'https://…/index.min.json',
             onSubmitted: (_) => _add(),
           ),
         ),

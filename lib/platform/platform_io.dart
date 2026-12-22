@@ -78,6 +78,8 @@ Future<String?> saveTextFile(String suggestedName, String content,
   return path;
 }
 
+Uint8List gunzip(Uint8List b) => Uint8List.fromList(gzip.decode(b));
+
 /// Reads a text file the user picks. Gzipped files (MyAnimeList's .xml.gz) are unpacked.
 Future<String?> openTextFile({List<String> extensions = const ['json'], String label = 'Ink backup'}) async {
   final f = await openFile(acceptedTypeGroups: [XTypeGroup(label: label, extensions: extensions)]);

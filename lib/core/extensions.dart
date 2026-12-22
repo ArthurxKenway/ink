@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../anime/aniyomi.dart';
+import '../anime/mihon_index.dart';
 import '../anime/cloudstream.dart';
 import '../ln/ireader.dart';
 import '../ln/ln_plugins.dart';
@@ -290,7 +291,7 @@ class Extensions extends ChangeNotifier {
             ? parseIReaderIndex(repo, (await _http.get(repo)).json())
             : kind == MediaKind.novel
                 ? await ln.fetchRepo(repo)
-                : parseAniyomiIndex(repo, (await _http.get(repo)).json(), kind: kind);
+                : await fetchExtensionRepo(_http, repo, kind: kind);
         for (final i in items) {
           all.putIfAbsent(i.id, () => i);
         }

@@ -336,7 +336,9 @@ class ExtensionManager(private val root: File) {
         if (kind == "novel") return readIReaderManifest(meta, metaData)
         val prefix = if (kind == "anime") FEATURE else MANGA_FEATURE
         val versionName = meta.versionName ?: "0"
-        val libVersion = versionName.substringBeforeLast('.').toDoubleOrNull() ?: 0.0
+        // Newer Mihon (tachiyomix) extensions state these in their own keys.
+        val libVersion = metaData["tachiyomix.extensionLib"]?.toDoubleOrNull()?.takeIf { it > 0 }
+            ?: versionName.substringBeforeLast('.').toDoubleOrNull() ?: 0.0
         val (min, max) = if (kind == "anime") LIB_MIN to LIB_MAX else MANGA_LIB_MIN to MANGA_LIB_MAX
         if (libVersion < min || libVersion > max) {
             System.err.println("[ink-bridge] $pkg uses extensions-lib $libVersion; supported is $min..$max, trying anyway")
@@ -347,14 +349,16 @@ class ExtensionManager(private val root: File) {
         val classes = classValue.split(';').map { it.trim() }.filter { it.isNotEmpty() }.map {
             if (it.startsWith(".")) pkg + it else it
         }
-        val label = meta.label?.takeIf { it.isNotBlank() && !it.startsWith("@") } ?: pkg.substringAfterLast('.')
+        val label = metaData["tachiyomix.name"]?.takeIf { it.isNotBlank() && !it.startsWith("@") }
+            ?: meta.label?.takeIf { it.isNotBlank() && !it.startsWith("@") } ?: pkg.substringAfterLast('.')
         return ManifestInfo(
             pkg = pkg,
             name = label.removePrefix("Aniyomi: ").removePrefix("Tachiyomi: ").removePrefix("Mihon: ").trim(),
             versionName = versionName,
             versionCode = meta.versionCode ?: 0L,
             libVersion = libVersion,
-            nsfw = metaData["$prefix.nsfw"] == "1" || metaData["$prefix.nsfw"] == "true",
+            nsfw = metaData["$prefix.nsfw"] == "1" || metaData["$prefix.nsfw"] == "true" ||
+                metaData["tachiyomix.contentWarning"] in setOf("1", "2"), // mixed, NSFW
             classes = classes,
             kind = kind,
         )

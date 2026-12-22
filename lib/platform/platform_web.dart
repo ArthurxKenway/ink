@@ -2,6 +2,7 @@
 // Network requests go through tools/devproxy.mjs (browsers block cross-origin
 // requests and forbid headers like User-Agent), selected with
 //   --dart-define=INK_DEV_PROXY=http://localhost:8787
+import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
@@ -105,6 +106,7 @@ class _BrowserJsEngine extends JsEngine {
 Future<String?> saveTextFile(String suggestedName, String content,
         {List<String> extensions = const ['json'], String label = 'Ink backup'}) async =>
     throw UnsupportedError('Saving files needs the app.');
+Uint8List gunzip(Uint8List b) => throw UnsupportedError('Gzipped files need the app.');
 Future<String?> openTextFile({List<String> extensions = const ['json'], String label = 'Ink backup'}) async =>
     throw UnsupportedError('Opening files needs the app.');
 Future<String?> pickImageFile({String folder = 'art'}) async => null;

@@ -365,7 +365,7 @@ class _ExtensionsListState extends State<_ExtensionsList> {
         title: 'No ${switch (kind) { MediaKind.novel => 'LNReader', MediaKind.anime => 'Aniyomi', MediaKind.manga => 'Mihon' }} repositories',
         body: switch (kind) {
           MediaKind.anime => 'Ink doesn’t ship with an anime repository. Add the index.min.json URL of an Aniyomi extension repository you trust, or a Cloudstream repo.json, in Settings → Anime extensions.',
-          MediaKind.manga => 'Ink doesn’t ship with a manga repository. Add the index.min.json URL of a Mihon or Tachiyomi extension repository you trust in Settings → Manga extensions. Forks that keep the same format (Komikku, TachiyomiSY, Aniyomi’s manga side) work too.',
+          MediaKind.manga => 'Ink doesn’t ship with a manga repository. Add the index.min.json or index.pb URL of a Mihon or Tachiyomi extension repository you trust in Settings → Manga extensions. Forks that keep the same format (Komikku, TachiyomiSY, Aniyomi’s manga side) work too.',
           MediaKind.novel => 'Add an LNReader plugin repository (plugins.min.json) an IReader repository (index.min.json) or a Shosetsu repository (index.json) in Settings → Novel extensions.',
         },
         action: InkButton(label: 'Open settings', onPressed: () => AppShell.of(context).go(Destination.settings)),
