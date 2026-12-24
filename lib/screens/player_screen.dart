@@ -194,6 +194,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final prefs = PlayerPrefs.instance;
     await prefs.load();
     _prefSub?.cancel();
+    final platform = player.platform;
+    if (!kIsWeb && platform is NativePlayer) await (platform as dynamic).setProperty('http-proxy', await App.mediaProxy(url));
     await player.open(Media(url, httpHeaders: s.headers, start: keep));
     // What you chose last time: speed, subtitle size and language, audio language.
     prefs.subDelay = 0;

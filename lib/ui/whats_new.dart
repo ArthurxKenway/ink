@@ -44,6 +44,12 @@ const patchNotes = [
           'The Games tab lists the games on your phone and counts the time you play. PC games stay on your PC.'),
       PatchChange(Icons.sync_alt_rounded, 'Bring your library',
           'Make a backup on your computer in Settings, then restore it on your phone.'),
+      PatchChange(Icons.menu_book_rounded, 'Novel extensions work again',
+          'LNReader plugins failed to start on every device. They install, search and open chapters now; if one failed for you, install it again.'),
+      PatchChange(Icons.call_split_rounded, 'Split connection start, everywhere',
+          'It did nothing for extensions on Android. It works there now, and also covers novel plugins, covers, videos and music on every device.'),
+      PatchChange(Icons.system_update_rounded, 'Updates itself on Linux and Android',
+          'New versions download in the background, as on Windows. Linux installs them when Ink closes, Android while you’re not using it.'),
     ],
   ),
   PatchNotes(

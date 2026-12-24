@@ -13,8 +13,9 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <!-- Saving to Download on Android 10 and older. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:ignore="ScopedStorage"/>
-    <!-- Installing Ink's own updates; Android still asks you each time. -->
+    <!-- Installing Ink's own updates. Android 12 and newer let Ink do it without asking each time. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <application
         android:label="Ink"
         android:usesCleartextTraffic="true"

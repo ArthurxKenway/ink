@@ -1,10 +1,14 @@
 package eu.kanade.tachiyomi.network
 
 import java.io.FilterOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
+import java.util.concurrent.Executors
 import javax.net.SocketFactory
 import kotlin.math.min
 
@@ -14,29 +18,35 @@ import kotlin.math.min
  * a single packet then miss it, while the server reassembles the stream normally.
  * Enabled with env INK_BRIDGE_SPLIT_TLS=1. OkHttp layers TLS on top of these
  * sockets, so the handshake goes through [SplitOutputStream].
+ *
+ * Android's TLS doesn't use a socket's streams: it writes to the connection itself,
+ * past anything wrapped around them. There ([relay]), the socket connects to a relay
+ * inside this process, and the relay's own connection to the site is the split one.
  */
-class SplitHelloSocketFactory(private val chunk: Int = 8) : SocketFactory() {
-    override fun createSocket(): Socket = SplitSocket(chunk)
+class SplitHelloSocketFactory(private val relay: Boolean = onAndroid) : SocketFactory() {
+    private fun socket(): Socket = if (relay) RelayedSocket() else SplitSocket()
+
+    override fun createSocket(): Socket = socket()
 
     override fun createSocket(host: String, port: Int): Socket =
-        SplitSocket(chunk).apply { connect(InetSocketAddress(host, port)) }
+        socket().apply { connect(InetSocketAddress(host, port)) }
 
     override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
-        SplitSocket(chunk).apply {
+        socket().apply {
             bind(InetSocketAddress(localHost, localPort))
             connect(InetSocketAddress(host, port))
         }
 
     override fun createSocket(host: InetAddress, port: Int): Socket =
-        SplitSocket(chunk).apply { connect(InetSocketAddress(host, port)) }
+        socket().apply { connect(InetSocketAddress(host, port)) }
 
     override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
-        SplitSocket(chunk).apply {
+        socket().apply {
             bind(InetSocketAddress(localAddress, localPort))
             connect(InetSocketAddress(address, port))
         }
 
-    private class SplitSocket(private val chunk: Int) : Socket() {
+    private class SplitSocket : Socket() {
         private var wrapped: OutputStream? = null
 
         @Synchronized
@@ -44,7 +54,56 @@ class SplitHelloSocketFactory(private val chunk: Int = 8) : SocketFactory() {
             wrapped?.let { return it }
             // Without this the OS would merge the small writes back into one packet.
             tcpNoDelay = true
-            return SplitOutputStream(super.getOutputStream(), chunk).also { wrapped = it }
+            return SplitOutputStream(super.getOutputStream()).also { wrapped = it }
+        }
+    }
+
+    /** Connects to the site through a pair of threads that copy both ways. */
+    private class RelayedSocket : Socket() {
+        override fun connect(endpoint: SocketAddress) = connect(endpoint, 0)
+
+        override fun connect(endpoint: SocketAddress, timeout: Int) {
+            val site = SplitSocket()
+            try {
+                site.connect(endpoint, timeout)
+                val inside = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { door ->
+                    door.soTimeout = 5000
+                    super.connect(door.localSocketAddress, 5000)
+                    // Anything else on the device that found the port first is turned away.
+                    var s = door.accept()
+                    while (s.port != localPort) {
+                        s.close()
+                        s = door.accept()
+                    }
+                    s
+                }
+                inside.tcpNoDelay = true
+                // Closed here: the site's connection goes too. Done there: what's left still gets read.
+                copy(inside, site) { site.close(); inside.close() }
+                copy(site, inside) { inside.shutdownOutput() }
+            } catch (e: Throwable) {
+                site.close()
+                close()
+                throw e
+            }
+        }
+
+        private fun copy(from: Socket, to: Socket, done: () -> Unit) = copiers.execute {
+            try {
+                val input = from.getInputStream()
+                val output = to.getOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    output.write(buffer, 0, n)
+                    output.flush()
+                }
+                done()
+            } catch (_: IOException) {
+                runCatching { from.close() }
+                runCatching { to.close() }
+            }
         }
     }
 
@@ -56,7 +115,7 @@ class SplitHelloSocketFactory(private val chunk: Int = 8) : SocketFactory() {
      * them apart; the small records still hide the site name if they get merged.
      * Anything that isn't TLS just has its first bytes paced the same way.
      */
-    private class SplitOutputStream(out: OutputStream, private val chunk: Int) : FilterOutputStream(out) {
+    private class SplitOutputStream(out: OutputStream) : FilterOutputStream(out) {
         private var done = false
         private val held = java.io.ByteArrayOutputStream()
 
@@ -99,6 +158,10 @@ class SplitHelloSocketFactory(private val chunk: Int = 8) : SocketFactory() {
     }
 
     companion object {
+        private val onAndroid = System.getProperty("java.vm.name") == "Dalvik"
+
+        private val copiers = Executors.newCachedThreadPool { r -> Thread(r, "split-relay").apply { isDaemon = true } }
+
         // The site name sits in the first few hundred bytes of the hello.
         const val PACED_BYTES = 1024
         const val PIECE = 64

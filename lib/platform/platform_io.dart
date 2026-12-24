@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_js/flutter_js.dart';
@@ -161,6 +163,12 @@ final Map<String, ({List<InternetAddress> addrs, DateTime expires})> _dohCache =
 _DnsOverrides? _dnsOverrides;
 HttpClient? _dohClient;
 
+/// The port of Ink's proxy that splits the start of each connection, while Split
+/// connection start is on. Every HttpClient then opens https:// sites through it.
+int? _splitProxy;
+
+void setSplitProxy(int? port) => _splitProxy = port;
+
 void setDnsOverHttps(String? provider) {
   final next = _dohEndpoints.containsKey(provider) ? provider : null;
   if (next == _dohProvider) return;
@@ -181,6 +189,11 @@ class _DnsOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final c = super.createHttpClient(context);
+    c.findProxy = (uri) {
+      final port = _splitProxy;
+      final here = uri.host == 'localhost' || InternetAddress.tryParse(uri.host) != null;
+      return port == null || here || uri.scheme != 'https' ? HttpClient.findProxyFromEnvironment(uri) : 'PROXY 127.0.0.1:$port';
+    };
     c.connectionFactory = (uri, proxyHost, proxyPort) async {
       if (proxyHost != null && proxyPort != null) return Socket.startConnect(proxyHost, proxyPort);
       final secure = uri.scheme == 'https';
@@ -353,11 +366,54 @@ class _IoHttp extends InkHttpClient {
 
 JsEngine createJsEngine() => _QuickJsEngine();
 
+/// How much stack plugins may use: half of what this thread has, up to 8 MB. Past the
+/// real end of the stack, deep recursion would close Ink instead of throwing.
+int jsStackSize() {
+  const mb = 1024 * 1024;
+  var have = mb;
+  try {
+    have = _threadStack();
+  } catch (_) {}
+  return (have ~/ 2).clamp(mb ~/ 4, 8 * mb);
+}
+
+int _threadStack() {
+  if (Platform.isWindows) {
+    final limits = DynamicLibrary.open('kernel32.dll')
+        .lookupFunction<Void Function(Pointer<IntPtr>, Pointer<IntPtr>), void Function(Pointer<IntPtr>, Pointer<IntPtr>)>('GetCurrentThreadStackLimits');
+    final p = calloc<IntPtr>(2);
+    try {
+      limits(p, p + 1);
+      return p[1] - p[0];
+    } finally {
+      calloc.free(p);
+    }
+  }
+  final libc = DynamicLibrary.process();
+  final self = libc.lookupFunction<IntPtr Function(), int Function()>('pthread_self');
+  final read = libc.lookupFunction<Int Function(IntPtr, Pointer<Void>), int Function(int, Pointer<Void>)>('pthread_getattr_np');
+  final size = libc.lookupFunction<Int Function(Pointer<Void>, Pointer<Size>), int Function(Pointer<Void>, Pointer<Size>)>('pthread_attr_getstacksize');
+  final free = libc.lookupFunction<Int Function(Pointer<Void>), int Function(Pointer<Void>)>('pthread_attr_destroy');
+  final attr = calloc<Uint8>(256).cast<Void>(); // pthread_attr_t is 56 bytes
+  final out = calloc<Size>();
+  try {
+    if (read(self(), attr) != 0) throw StateError('no stack size');
+    size(attr, out);
+    free(attr);
+    return out.value;
+  } finally {
+    calloc.free(attr);
+    calloc.free(out);
+  }
+}
+
 class _QuickJsEngine extends JsEngine {
   _QuickJsEngine() {
-    // cheerio walks deep DOM trees recursively; the 1 MB default stack is not enough
-    // for some sites.
-    _rt = QuickJsRuntime2(stackSize: 8 * 1024 * 1024, memoryLimit: 512 * 1024 * 1024);
+    // cheerio walks deep DOM trees recursively, so plugins get as much stack as there is.
+    //
+    // No memoryLimit: none of the libraries flutter_js ships has the function it calls,
+    // so asking for one stops the engine from starting at all.
+    _rt = QuickJsRuntime2(stackSize: jsStackSize());
     _rt.onMessage('__ink', (dynamic args) {
       final m = args as Map;
       onHost?.call(m['c'] as String, m['p'] as String);

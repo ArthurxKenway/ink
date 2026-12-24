@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-import '../platform/android_native.dart';
 import 'app_update_host.dart';
 import 'store.dart';
 
@@ -62,21 +61,29 @@ class ReleaseInfo {
   final String? pageUrl;
 }
 
-final _installerName = RegExp(r'^InkSetup-[\w.\-]+\.exe$', caseSensitive: false);
-final _apkName = RegExp(r'^Ink-[\w.\-]+-android-arm64\.apk$', caseSensitive: false);
+/// Which of a release's files this copy of Ink updates from.
+enum UpdateKind {
+  windows(r'^InkSetup-[\w.\-]+\.exe$'),
+  linux(r'^Ink-[\w.\-]+-linux-x64\.tar\.gz$'),
+  android(r'^Ink-[\w.\-]+-android-arm64\.apk$');
+
+  const UpdateKind(this._file);
+  final String _file;
+  bool matches(String name) => RegExp(_file, caseSensitive: false).hasMatch(name);
+}
 
 /// HTTPS only; plain HTTP just to this computer, for tests.
 bool _safe(String url) => url.startsWith('https://') || url.startsWith('http://127.0.0.1:');
 
 /// Reads one release from the GitHub API. Null for drafts, pre-releases and
-/// releases without a Windows installer (or, for [android], an APK).
-ReleaseInfo? parseRelease(Object? json, {bool android = false}) {
+/// releases without a file for [kind].
+ReleaseInfo? parseRelease(Object? json, {UpdateKind kind = UpdateKind.windows}) {
   if (json is! Map) return null;
   if (json['draft'] == true || json['prerelease'] == true) return null;
   final tag = json['tag_name'];
   if (tag is! String || tag.isEmpty) return null;
   final assets = (json['assets'] as List? ?? const []).whereType<Map>().toList();
-  final exe = assets.where((a) => (android ? _apkName : _installerName).hasMatch('${a['name']}')).firstOrNull;
+  final exe = assets.where((a) => kind.matches('${a['name']}')).firstOrNull;
   if (exe == null) return null;
   final url = exe['browser_download_url'];
   if (url is! String || !_safe(url)) return null;
@@ -114,8 +121,8 @@ enum UpdateState {
   failed,
 }
 
-/// Looks for new releases on GitHub, downloads the installer in the background
-/// and runs it when Ink closes (or right away, from "Restart to update").
+/// Looks for new releases on GitHub, downloads the update in the background
+/// and installs it when Ink closes (or right away, from "Restart to update").
 class AppUpdater extends ChangeNotifier {
   AppUpdater({required this.host, required this.settings, this.repo = updateRepo, this.api = updateApi});
   final AppUpdateHost host;
@@ -130,6 +137,8 @@ class AppUpdater extends ChangeNotifier {
   DateTime? lastChecked;
   String? _file;
   Timer? _timer;
+
+  bool get _android => host.kind == UpdateKind.android;
 
   static const checkEvery = Duration(hours: 4);
 
@@ -161,15 +170,15 @@ class AppUpdater extends ChangeNotifier {
     try {
       final text = await host.getText(Uri.parse('$api/repos/$repo/releases/latest'));
       lastChecked = DateTime.now();
-      final r = parseRelease(jsonDecode(text), android: onAndroid);
+      final r = parseRelease(jsonDecode(text), kind: host.kind);
       if (r == null || compareVersions(r.version, currentVersion) <= 0) {
         state = UpdateState.upToDate;
         notifyListeners();
         return;
       }
       release = r;
-      // Phones wait for you too: it's a big download, and you may be on mobile data.
-      if (!settings.autoUpdate || onAndroid) {
+      // On mobile data it waits for you too: it's a big download.
+      if (!settings.autoUpdate || (_android && await host.metered())) {
         // Found, but downloading waits for the button.
         state = UpdateState.idle;
         notifyListeners();
@@ -222,12 +231,12 @@ class AppUpdater extends ChangeNotifier {
       await host.runInstaller(f, dir, silent: false, relaunch: true);
     } catch (e) {
       // On Android the update is still here: you may only have to allow it.
-      state = onAndroid ? UpdateState.ready : UpdateState.failed;
+      state = _android ? UpdateState.ready : UpdateState.failed;
       error = _plain(e);
       notifyListeners();
       return false;
     }
-    if (onAndroid) {
+    if (_android) {
       // Android's installer asks you, then closes Ink itself.
       state = UpdateState.ready;
       error = null;
@@ -236,6 +245,29 @@ class AppUpdater extends ChangeNotifier {
     }
     await close();
     return true;
+  }
+
+  /// Android: installs a waiting update while you're not using Ink. Android closes Ink to do
+  /// it. Where Android wants to ask you first, nothing happens and the button stays.
+  Future<void> installInBackground() async {
+    final f = _file, dir = host.installDir;
+    if (!_android || state != UpdateState.ready || f == null || dir == null || !settings.autoUpdate) return;
+    try {
+      await host.runInstaller(f, dir, silent: true, relaunch: false);
+    } catch (_) {}
+  }
+
+  /// Android refused an update it had started on.
+  void installFailed(String message) {
+    if (state != UpdateState.ready) return;
+    error = message;
+    notifyListeners();
+  }
+
+  /// Back in Ink after a while away, when the timer didn't run.
+  void resumed() {
+    final last = lastChecked;
+    if (last != null && DateTime.now().difference(last) > checkEvery) unawaited(check());
   }
 
   /// When Ink closes with an update waiting, it installs quietly in the background.
@@ -257,7 +289,7 @@ class AppUpdater extends ChangeNotifier {
   static String _plain(Object e) {
     if (e is UpdateError) return e.message;
     final s = '$e';
-    if (s.contains('SocketException') || s.contains('Failed host lookup')) return 'Couldn’t reach GitHub.';
+    if (s.contains('SocketException') || s.contains('Failed host lookup') || s.contains('Proxy failed')) return 'Couldn’t reach GitHub.';
     if (s.contains('HTTP 403') || s.contains('HTTP 429')) return 'GitHub asked Ink to slow down. It tries again later.';
     if (s.contains('HTTP 404')) return 'No release has been published yet.';
     return s.replaceFirst(RegExp(r'^\w*(Exception|Error): ?'), '');

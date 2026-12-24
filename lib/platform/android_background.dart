@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
+
+import '../core/app_updater.dart';
 import '../downloads/local_download_engine.dart';
 import '../music/music_service.dart';
 import 'android_native.dart';
@@ -100,5 +103,36 @@ class AndroidBackground {
       'text': now.isEmpty ? '' : '${now.length == 1 ? '${now.first.name}  ·  ' : ''}${sizeLabel(speed)}/s',
       'percent': total > 0 ? done * 100 ~/ total : -1,
     }).catchError((Object _) {}));
+  }
+}
+
+/// Installs a downloaded update once you've left Ink for a minute. Android closes Ink for
+/// it, so never while music, a download, or something you're reading or watching is open.
+class AndroidUpdates with WidgetsBindingObserver {
+  AndroidUpdates(this.updater, {required this.idle}) {
+    WidgetsBinding.instance.addObserver(this);
+    AndroidNative.installFailed.listen(updater.installFailed);
+  }
+
+  final AppUpdater updater;
+  final bool Function() idle;
+  Timer? _timer;
+
+  static const wait = Duration(minutes: 1);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      final left = DateTime.now();
+      _timer?.cancel();
+      _timer = Timer(wait, () {
+        // Android freezes apps in the background; a timer that late means you're just coming back.
+        if (DateTime.now().difference(left) > wait * 1.5 || !idle()) return;
+        unawaited(updater.installInBackground());
+      });
+    } else if (state == AppLifecycleState.resumed) {
+      _timer?.cancel();
+      updater.resumed();
+    }
   }
 }

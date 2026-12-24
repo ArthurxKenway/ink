@@ -31,8 +31,11 @@ abstract class YtRun {
 
 /// The YouTube Music lookups the Music tab needs, through yt-dlp.
 class YtDlp {
-  YtDlp(this.host);
+  YtDlp(this.host, {this.proxy});
   final YtDlpHost host;
+
+  /// The proxy to use, while Ink's unblocking is on; empty for none.
+  final Future<String> Function()? proxy;
   String? _exe;
 
   bool get supported => host.supported;
@@ -176,7 +179,9 @@ class YtDlp {
   }
 
   Stream<String> _lines(List<String> args) async* {
-    final run = host.run(await _need(), [..._common, ...args]);
+    final exe = await _need();
+    final via = await proxy?.call() ?? '';
+    final run = host.run(exe, [..._common, if (via.isNotEmpty) ...['--proxy', via], ...args]);
     var any = false;
     try {
       await for (final l in run.lines) {

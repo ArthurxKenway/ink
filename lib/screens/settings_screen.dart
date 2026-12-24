@@ -252,13 +252,12 @@ class _Network extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Field(
         label: 'Private DNS',
-        help: 'Cloudflare 1.1.1.1 or Google 8.8.8.8, over HTTPS. Does not help if a site is blocked by IP; video playback still uses system DNS.',
+        help: 'Cloudflare 1.1.1.1 or Google 8.8.8.8, over HTTPS. It can’t help when a site is blocked by its IP address.',
         child: Segmented<String>(
           items: const {'system': 'Off', 'cloudflare': 'Cloudflare', 'google': 'Google'},
           value: s.dns,
           onChanged: (v) {
             s.update((s) => s.dns = v);
-            setDnsOverHttps(v);
             // The bridge reads the setting when it starts.
             final x = App.extensions;
             if (x.bridgeState == BridgeState.running) x.startBridge(quiet: true);
@@ -267,7 +266,7 @@ class _Network extends StatelessWidget {
       ),
       _Field(
         label: 'Split connection start',
-        help: 'For sites your provider blocks by name even with Private DNS on. Sends the first bytes of each connection in small pieces so the filter can’t read the site name. Used by anime extensions, the Web tab and downloads.',
+        help: 'For sites your provider blocks by name even with Private DNS on. Sends the first bytes of each connection in small pieces so the filter can’t read the site name. Works for extensions, covers, videos, music, the Web tab and downloads.',
         child: InkSwitch(
           value: s.splitTls,
           onChanged: (v) {
@@ -875,7 +874,9 @@ class _Updates extends StatelessWidget {
                 ? 'The preview build doesn’t update itself.'
                 : updateRepo.isEmpty
                     ? 'This copy was built by hand, so it doesn’t look for updates. Copies from a release do.'
-                    : 'Only copies installed with the Ink installer update themselves.',
+                    : defaultTargetPlatform == TargetPlatform.linux
+                        ? 'Copies installed with install.sh update themselves. If your package manager installed Ink, it updates Ink too.'
+                        : 'Only copies installed with the Ink installer update themselves.',
             child: Text(u.currentVersion, style: InkType.numeric(p.inkMuted)),
           );
         }
@@ -890,7 +891,7 @@ class _Updates extends StatelessWidget {
             status = 'Downloading Ink ${r?.version} · ${(u.progress * 100).round()}%';
             action = const SizedBox.shrink();
           case UpdateState.ready:
-            status = onAndroid ? (u.error ?? 'Ink ${r?.version} is ready to install.') : 'Ink ${r?.version} is ready. It installs when you restart or close Ink.';
+            status = onAndroid ? (u.error ?? 'Ink ${r?.version} is ready. Ink closes to install it; open it again afterwards.') : 'Ink ${r?.version} is ready. It installs when you restart or close Ink.';
             action = InkButton(label: onAndroid ? 'Install update' : 'Restart to update', style: InkButtonStyle.primary, onPressed: restartToUpdate);
           case UpdateState.installing:
             status = 'Installing…';
@@ -908,9 +909,11 @@ class _Updates extends StatelessWidget {
         }
         return Column(children: [
           _Field(label: 'Ink ${u.currentVersion}', help: status, child: action),
-          if (!onAndroid) _Field(
+          _Field(
             label: 'Update automatically',
-            help: 'Download new versions in the background and install them when Ink closes.',
+            help: onAndroid
+                ? 'Download new versions on Wi-Fi and install them while you’re not using Ink. Android asks you the first time, and before Android 12 it asks every time.'
+                : 'Download new versions in the background and install them when Ink closes.',
             child: InkSwitch(value: App.settings.autoUpdate, onChanged: (v) => App.settings.update((s) => s.autoUpdate = v)),
           ),
         ]);

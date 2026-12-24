@@ -3,7 +3,8 @@
 # Bump `version:` in pubspec.yaml (say 1.0.0+1 -> 1.0.1+2), push, and this builds
 # the app for Windows (installer), Linux (tar.gz) and Android (APK), then publishes release v1.0.1.
 # Every installed copy of Ink checks the latest release every few hours,
-# downloads the installer, checks its SHA-256 and installs it when Ink closes.
+# downloads the file for its system, checks its SHA-256 and installs it when Ink closes
+# (on Android, while it's in the background).
 #
 # Pushes that don't change the version do nothing. To rebuild a version, delete
 # its release and tag on GitHub and run this workflow by hand (Actions tab).
@@ -132,6 +133,7 @@ jobs:
           flutter build linux --release
           --build-name=${{ env.VERSION }} --build-number=${{ github.run_number }}
           --dart-define=INK_VERSION=${{ env.VERSION }}
+          --dart-define=INK_UPDATE_REPO=${{ github.repository }}
 
       # The engine folder holds the Windows programs. Linux gets TorrServer's own Linux
       # build of the same version, checked against the digest GitHub keeps for it;

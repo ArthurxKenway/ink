@@ -29,7 +29,11 @@ class LnRuntime {
 
   String get engineName => _engine?.description ?? 'not started';
 
-  Future<void> ensureReady() => _ready ??= _start();
+  Future<void> ensureReady() => _ready ??= _start().onError((Object e, StackTrace s) {
+        // Not kept, so the next try starts afresh.
+        _ready = null;
+        Error.throwWithStackTrace(e, s);
+      });
 
   Future<void> _start() async {
     final code = await rootBundle.loadString('assets/js/ln_runtime.js');

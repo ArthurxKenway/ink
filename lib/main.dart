@@ -55,9 +55,14 @@ Future<void> main(List<String> args) async {
   }
   await App.init();
   startLinkInbox();
-  if (onAndroid) AndroidBackground(App.music, App.downloads);
+  if (onAndroid) {
+    AndroidBackground(App.music, App.downloads);
+    AndroidUpdates(App.appUpdater, idle: () => !App.music.playing && !App.downloads.items.any((i) => i.running) && !(_navigator.currentState?.canPop() ?? true));
+  }
   runApp(const InkApp());
 }
+
+final _navigator = GlobalKey<NavigatorState>();
 
 class InkApp extends StatefulWidget {
   const InkApp({super.key});
@@ -99,6 +104,7 @@ class _InkAppState extends State<InkApp> with WindowListener {
     return ListenableBuilder(
       listenable: App.settings,
       builder: (context, _) => MaterialApp(
+        navigatorKey: _navigator,
         title: 'Ink',
         debugShowCheckedModeBanner: false,
         theme: buildInkTheme(InkType.look = InkLooks.byId(App.settings.look)),

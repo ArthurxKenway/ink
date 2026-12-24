@@ -14,8 +14,15 @@ import '../platform/platform_io.dart' show resolveHost, resolveWithDoh;
 ///    ClientHello, which names the site) go out as many tiny TCP segments.
 /// Both follow the Network settings as they are when each connection opens.
 class UnblockProxy {
-  UnblockProxy._();
+  UnblockProxy._({this.blockAds = true});
+
+  /// For the Web tab and downloads.
   static final instance = UnblockProxy._();
+
+  /// For Ink's own requests, videos and music: the same, but it never refuses a site as an ad.
+  static final direct = UnblockProxy._(blockAds: false);
+
+  final bool blockAds;
 
   ServerSocket? _server;
   Future<int?>? _starting;
@@ -61,7 +68,7 @@ class UnblockProxy {
       final method = parts[0].toUpperCase();
       if (method == 'CONNECT') {
         final (host, port) = _hostPort(parts[1], 443);
-        if (AdBlocker.instance.blocks(host)) {
+        if (blockAds && AdBlocker.instance.blocks(host)) {
           AdBlocker.instance.countBlocked();
           return await _fail(client, 403);
         }
@@ -78,7 +85,7 @@ class UnblockProxy {
       // Plain http://: the request line names the whole address.
       final target = Uri.tryParse(parts[1]);
       if (target == null || !target.hasAuthority) return await _fail(client, 400);
-      if (AdBlocker.instance.blocks(target.host)) {
+      if (blockAds && AdBlocker.instance.blocks(target.host)) {
         AdBlocker.instance.countBlocked();
         return await _fail(client, 403);
       }
@@ -191,12 +198,8 @@ class UnblockProxy {
     }
 
     reader.forward(up, onDone: () => Future(flushHeld).then((_) => queue).then((_) => remote.flush()).then((_) => remote.close()).catchError((_) {}), onError: close);
-    remote.listen(client.add, onDone: () async {
-      try {
-        await client.flush();
-      } catch (_) {}
-      close();
-    }, onError: (_) => close(), cancelOnError: true);
+    // addStream reads only as fast as the client does, so a paused video doesn't pile up in memory.
+    unawaited(client.addStream(remote).then((_) => client.flush()).catchError((_) {}).whenComplete(close));
     await done.future;
   }
 }

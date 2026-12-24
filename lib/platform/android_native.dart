@@ -28,6 +28,7 @@ class AndroidNative {
   static final _media = StreamController<({String command, Duration? to})>.broadcast();
   static final _web = StreamController<Map<Object?, Object?>>.broadcast();
   static final _links = StreamController<String>.broadcast();
+  static final _installFailed = StreamController<String>.broadcast();
 
   static Stream<String> get bridgeLog => _bridgeLog.stream;
 
@@ -38,6 +39,9 @@ class AndroidNative {
   static Stream<({String command, Duration? to})> get media => _media.stream;
   static Stream<Map<Object?, Object?>> get web => _web.stream;
   static Stream<String> get links => _links.stream;
+
+  /// Why Android turned an update of Ink down.
+  static Stream<String> get installFailed => _installFailed.stream;
 
   /// A web page is showing a video full screen.
   static bool webFullscreen = false;
@@ -61,6 +65,8 @@ class AndroidNative {
           _web.add(a as Map);
         case 'webFullscreen':
           webFullscreen = a == true;
+        case 'installFailed':
+          _installFailed.add('$a');
         case 'link':
           _links.add('$a');
       }

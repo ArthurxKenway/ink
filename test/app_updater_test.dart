@@ -28,6 +28,11 @@ class FakeHost implements AppUpdateHost {
   final Map<String, String> responses;
   final ran = <String>[];
   String? downloadedSha;
+  bool onMobileData = false;
+  @override
+  UpdateKind kind = UpdateKind.windows;
+  @override
+  Future<bool> metered() async => onMobileData;
   @override
   String? get installDir => r'C:\Ink';
   @override
@@ -88,9 +93,40 @@ void main() {
     final both = release('v1.2.3');
     (both['assets'] as List).insert(0, {'name': 'Ink-1.2.3-android-arm64.apk', 'browser_download_url': 'https://example.invalid/a.apk', 'size': 9, 'digest': 'sha256:${'d' * 64}'});
     expect(parseRelease(both)!.assetName, 'InkSetup-1.2.3.exe');
-    expect(parseRelease(both, android: true)!.assetName, 'Ink-1.2.3-android-arm64.apk');
-    expect(parseRelease(both, android: true)!.sha256, 'd' * 64);
-    expect(parseRelease(release('v1.2.3'), android: true), isNull, reason: 'a release without an APK');
+    expect(parseRelease(both, kind: UpdateKind.android)!.assetName, 'Ink-1.2.3-android-arm64.apk');
+    expect(parseRelease(both, kind: UpdateKind.android)!.sha256, 'd' * 64);
+    expect(parseRelease(release('v1.2.3'), kind: UpdateKind.android), isNull, reason: 'a release without an APK');
+  });
+
+  test('Linux takes the archive with a version in its name', () {
+    final r = release('v1.2.3');
+    (r['assets'] as List).insertAll(0, <Map<String, Object>>[
+      for (final n in ['Ink-linux-x64.tar.gz', 'Ink-1.2.3-linux-x64.tar.gz.sha256', 'Ink-1.2.3-linux-x64.tar.gz'])
+        {'name': n, 'browser_download_url': 'https://example.invalid/$n', 'size': 9},
+    ]);
+    final got = parseRelease(r, kind: UpdateKind.linux)!;
+    expect(got.assetName, 'Ink-1.2.3-linux-x64.tar.gz');
+    expect(got.sha256Url, 'https://example.invalid/Ink-1.2.3-linux-x64.tar.gz.sha256');
+  });
+
+  test('Android downloads on Wi-Fi and installs in the background', () async {
+    final r = release('v1.1.0');
+    (r['assets'] as List).add({'name': 'Ink-1.1.0-android-arm64.apk', 'browser_download_url': 'https://example.invalid/a.apk', 'size': 9, 'digest': 'sha256:${'d' * 64}'});
+    final host = FakeHost({'https://api.github.com/repos/o/r/releases/latest': jsonEncode(r)})
+      ..kind = UpdateKind.android
+      ..onMobileData = true;
+    final u = AppUpdater(host: host, settings: settings(), repo: 'o/r');
+    await u.check();
+    expect(u.state, UpdateState.idle, reason: 'mobile data waits for the button');
+    expect(u.release?.version, '1.1.0');
+    host.onMobileData = false;
+    await u.check();
+    expect(u.state, UpdateState.ready);
+    await u.installInBackground();
+    expect(host.ran.single, contains('silent=true'));
+    expect(u.state, UpdateState.ready, reason: 'Android may have declined');
+    u.installFailed('Different key');
+    expect(u.error, 'Different key');
   });
 
   test('a newer release downloads, then installs on exit', () async {

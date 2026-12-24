@@ -4,13 +4,18 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -18,7 +23,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import app.ink.bridge.InkBridge
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -130,7 +137,8 @@ object InkNative {
                 "allow" -> allow(call.arguments as String, result)
                 "save" -> save(call.argument("name")!!, call.argument("bytes")!!, result)
                 "open" -> result.success(open(File(call.arguments as String)))
-                "installApk" -> result.success(installApk(File(call.arguments as String)))
+                "installApk" -> background(result) { installApk(File(call.argument<String>("file")!!), call.argument<Boolean>("silent") == true) }
+                "metered" -> result.success(metered())
 
                 // --- games
                 "games" -> background(result) { games(File(call.arguments as String)) }
@@ -257,19 +265,81 @@ object InkNative {
         return start(Intent.createChooser(view, f.name))
     }
 
-    /** Hands an update to Android's installer, which asks you first. */
-    private fun installApk(f: File): String {
-        if (!app.packageManager.canRequestPackageInstalls()) {
-            start(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+    /**
+     * Hands an update to Android's installer. On Android 12 and newer Ink may update itself
+     * without a question; otherwise Android asks. [silent] is for while Ink is in the
+     * background: where Android would ask, it leaves everything as it was ("skipped").
+     */
+    private fun installApk(f: File, silent: Boolean): String {
+        val pm = app.packageManager
+        if (!pm.canRequestPackageInstalls()) {
+            if (silent) return "skipped"
+            main.post { start(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))) }
             return "permission"
         }
-        val ok = start(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(shared(f), "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        )
-        return if (ok) "started" else "failed"
+        if (silent && (alwaysAsks || Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) return "skipped"
+        val installer = pm.packageInstaller
+        // Ones left from an earlier try hold a copy of the update each.
+        installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(app.packageName)
+        params.setSize(f.length())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        val id = installer.createSession(params)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("ink.apk", 0, f.length()).use { out ->
+                    f.inputStream().use { it.copyTo(out, 256 * 1024) }
+                    session.fsync(out)
+                }
+                val action = "${app.packageName}.INSTALL_$id"
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) = installResult(this, id, intent, silent)
+                }
+                ContextCompat.registerReceiver(app, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+                // Android adds the result to this intent, so it has to be changeable.
+                val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val done = PendingIntent.getBroadcast(app, id, Intent(action).setPackage(app.packageName), PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+                session.commit(done.intentSender)
+            }
+        } catch (t: Throwable) {
+            runCatching { installer.abandonSession(id) }
+            throw t
+        }
+        return "started"
     }
+
+    /** This device asks about every update, so trying it in the background is no use. */
+    @Volatile
+    private var alwaysAsks = false
+
+    private fun installResult(receiver: BroadcastReceiver, id: Int, intent: Intent, silent: Boolean) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            val ask = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+            if (silent || ask == null) {
+                alwaysAsks = true
+                app.unregisterReceiver(receiver)
+                runCatching { app.packageManager.packageInstaller.abandonSession(id) }
+            } else {
+                start(ask)
+            }
+            return
+        }
+        app.unregisterReceiver(receiver)
+        val why = when (status) {
+            // You said no, or it worked (then Ink is already closed).
+            PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> return
+            PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                "Android won’t put this update over the copy you have, because they were signed with different keys. Make a backup, uninstall Ink, then install the new version."
+            PackageInstaller.STATUS_FAILURE_STORAGE -> "There isn’t enough free space for the update."
+            else -> "Android couldn’t install the update."
+        }
+        send("installFailed", why)
+    }
+
+    private fun metered(): Boolean =
+        app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
 
     /** Android keeps its trusted certificates one per file; aria2 wants them in one. */
     private fun certificates(): String? = runCatching {

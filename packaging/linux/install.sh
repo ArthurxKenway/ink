@@ -3,6 +3,7 @@
 #
 #   ./install.sh            install or update (asks before installing system packages)
 #   ./install.sh --yes      same, without asking
+#   ./install.sh --update   replace the app only, asking nothing (Ink's own updates)
 #   ./install.sh --remove   uninstall (your library in ~/.local/share/app.ink stays)
 #
 # The app goes to ~/.local/opt/ink, a launcher to ~/.local/bin/ink and a menu
@@ -11,7 +12,7 @@
 # package manager (apt, dnf, pacman or zypper).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-dest="$HOME/.local/opt/ink"
+dest="${INK_DEST:-$HOME/.local/opt/ink}"
 bin="$HOME/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 apps="$data/applications"
@@ -20,11 +21,13 @@ icons="$data/icons/hicolor/512x512/apps"
 yes=0
 remove=0
 launch=1
+update=0
 for a in "$@"; do
   case "$a" in
     -y|--yes) yes=1 ;;
     --remove|--uninstall) remove=1 ;;
     --no-launch) launch=0 ;;
+    --update) update=1 ;;
   esac
 done
 
@@ -49,15 +52,23 @@ fi
 
 # ------------------------------------------------------------------ the app
 [ -f "$here/ink/ink" ] || { say "Run this from the folder you unpacked Ink into."; exit 1; }
-rm -rf "$dest"
-mkdir -p "$dest" "$bin" "$apps" "$icons"
-cp -a "$here/ink/." "$dest/"
-chmod +x "$dest/ink"
+# Copied next to the old one first, so a full disk or a lost power cord can't leave half an app.
+rm -rf "$dest.new" "$dest.old"
+mkdir -p "$dest.new" "$bin" "$apps" "$icons"
+cp -a "$here/ink/." "$dest.new/"
+chmod +x "$dest.new/ink"
+# Tells Ink it may update itself.
+version=$(basename "$here" | sed -n 's/^Ink-\(.*\)-linux-x64$/\1/p')
+printf 'ink-install %s\n' "$version" > "$dest.new/.ink-install"
+if [ -e "$dest" ]; then mv "$dest" "$dest.old"; fi
+mv "$dest.new" "$dest" || { [ -e "$dest.old" ] && mv "$dest.old" "$dest"; exit 1; }
+rm -rf "$dest.old"
 ln -sf "$dest/ink" "$bin/ink"
 cp "$here/app.ink.png" "$icons/app.ink.png"
 sed "s|^Exec=.*|Exec=$dest/ink %U|" "$here/app.ink.desktop" > "$apps/app.ink.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
 say "Ink is installed in $dest."
+[ "$update" = 1 ] && exit 0
 
 # ------------------------------------------------------------------ what it needs
 # Libraries Ink and its plugins load that this system can't find.

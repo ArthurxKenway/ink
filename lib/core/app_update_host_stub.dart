@@ -1,5 +1,12 @@
+import 'app_updater.dart' show UpdateKind;
+
 /// What the updater needs from the computer. The preview (web) build has none of it.
 class AppUpdateHost {
+  UpdateKind get kind => UpdateKind.windows;
+
+  /// The connection is mobile data, or another one that counts what you use.
+  Future<bool> metered() async => false;
+
   /// The folder Ink was installed in by its installer; null when it wasn't.
   String? get installDir => null;
 

@@ -122,6 +122,7 @@ Future<void> writeFileBytes(String path, Uint8List bytes) => throw UnsupportedEr
 
 /// Browsers resolve names themselves; nothing to switch here.
 void setDnsOverHttps(String? provider) {}
+void setSplitProxy(int? port) {}
 
 BridgeLauncher createBridgeLauncher() => _NoBridge();
 

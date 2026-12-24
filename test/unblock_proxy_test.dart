@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ink/browser/unblock_proxy_io.dart';
 import 'package:ink/core/services.dart';
 import 'package:ink/core/store.dart';
-import 'package:ink/platform/contracts.dart';
+import 'package:ink/platform/platform.dart';
 
 class _Kv implements KvBackend {
   @override
@@ -60,6 +60,41 @@ void main() {
     expect(on.first, lessThanOrEqualTo(UnblockProxy.chunk));
     expect(on.length, greaterThan(off.length));
   });
+
+  test('Ink’s own requests use the proxy only while split is on', () async {
+    final asked = <String>[];
+    final proxy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    proxy.listen((s) => s.listen((d) {
+          asked.add(ascii.decode(d).split('\r\n').first);
+          s.destroy();
+        }));
+    final http = createHttp();
+    setSplitProxy(proxy.port);
+    await expectLater(http.get('https://ink.invalid/plugins.json'), throwsA(anything));
+    expect(asked, ['CONNECT ink.invalid:443 HTTP/1.1']);
+    setSplitProxy(null);
+    await expectLater(http.get('https://ink.invalid/plugins.json'), throwsA(anything));
+    expect(asked, hasLength(1));
+    await proxy.close();
+    HttpOverrides.global = null;
+  });
+
+  // INK_LIVE=1 INK_BLOCKED=site,site: opens sites your provider blocks, without and with split.
+  test('blocked sites open', () async {
+    final http = createHttp();
+    for (final site in Platform.environment['INK_BLOCKED']!.split(',')) {
+      for (final (dns, split) in [('system', false), ('cloudflare', false), ('system', true), ('cloudflare', true)]) {
+        App.settings.splitTls = split;
+        setDnsOverHttps(dns);
+        setSplitProxy(split ? await UnblockProxy.direct.start() : null);
+        final r = await http.get('https://$site/').timeout(const Duration(seconds: 12)).then((r) => 'HTTP ${r.status}', onError: (Object e) => '$e'.split('\n').first);
+        // ignore: avoid_print
+        print('$site dns=$dns split=$split: $r');
+      }
+    }
+    setSplitProxy(null);
+    HttpOverrides.global = null;
+  }, skip: Platform.environment['INK_LIVE'] == '1' && Platform.environment['INK_BLOCKED'] != null ? null : 'live');
 
   test('plain http requests are forwarded in origin form', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

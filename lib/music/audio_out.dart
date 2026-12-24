@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:media_kit/media_kit.dart';
 
+import '../core/services.dart';
+
 /// What the music queue plays songs through. The app uses mpv (media_kit) with no
 /// video output; tests use a fake.
 abstract class AudioOut {
@@ -40,7 +42,12 @@ class MpvAudioOut implements AudioOut {
   late final Player _p = Player(configuration: const PlayerConfiguration(vo: 'null', title: 'Ink', bufferSize: 8 * 1024 * 1024));
 
   @override
-  Future<void> open(String url, Map<String, String> headers) => _p.open(Media(url, httpHeaders: headers), play: true);
+  Future<void> open(String url, Map<String, String> headers) async {
+    final native = _p.platform;
+    if (!kIsWeb && native is NativePlayer) await (native as dynamic).setProperty('http-proxy', await App.mediaProxy(url));
+    await _p.open(Media(url, httpHeaders: headers), play: true);
+  }
+
   @override
   Future<void> play() => _p.play();
   @override
