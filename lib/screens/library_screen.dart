@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../core/services.dart';
+import '../platform/form_factor.dart';
 import '../theme/ink_theme.dart';
 import '../ui/cover.dart';
 import '../ui/primitives.dart';
@@ -156,7 +157,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     child: SectionLabel(
                       filter.isNotEmpty
                           ? '${items.length} matching'
-                          : (selecting ? 'Click covers to select' : '${status == null ? 'Everything' : statusLabel(status!)}  ·  ${items.length}'),
+                          : (selecting ? (touchUi ? 'Tap covers to select' : 'Click covers to select') : '${status == null ? 'Everything' : statusLabel(status!)}  ·  ${items.length}'),
                     ),
                   ),
                 ),
@@ -229,7 +230,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _tools(BuildContext context) {
     final u = App.updater;
-    return Row(children: [
+    return HeaderTools(children: [
       InkSearchField(hint: 'Filter your list', width: 220, onChanged: (v) => setState(() => filter = v)),
       const SizedBox(width: Gap.sm),
       _SortMenu(value: sort, onChanged: (s) => setState(() => sort = s)),
@@ -343,7 +344,11 @@ class _SortMenu extends StatelessWidget {
         for (final e in _labels.entries)
           CheckedPopupMenuItem(value: e.key, checked: e.key == value, child: Text(e.value)),
       ],
-      child: IgnorePointer(child: InkButton(label: _labels[value]!, icon: Icons.swap_vert_rounded, onPressed: () {})),
+      child: IgnorePointer(
+        child: isCompact(context)
+            ? InkIconButton(icon: Icons.swap_vert_rounded, tooltip: '', onPressed: () {})
+            : InkButton(label: _labels[value]!, icon: Icons.swap_vert_rounded, onPressed: () {}),
+      ),
     );
   }
 }

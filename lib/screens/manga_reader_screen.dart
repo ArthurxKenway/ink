@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
+import '../ui/phone_full_screen.dart';
+import '../platform/form_factor.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../sources/source.dart';
@@ -103,7 +105,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
     } catch (e) {
       if (mounted && index == i) setState(() => _error = e);
     }
-    _focus.requestFocus();
+    if (mounted) _focus.requestFocus();
   }
 
   String _key(MangaPage p) => '${unit.path}#${p.index}#${p.url}#${p.imageUrl}';
@@ -247,7 +249,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       child: Focus(
         focusNode: _focus,
         autofocus: true,
-        child: Scaffold(
+        child: PhoneFullScreen(child: Scaffold(
           backgroundColor: const Color(0xFF0B0B0D),
           body: MouseRegion(
             onHover: (e) {
@@ -275,7 +277,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
               ]),
             ),
           ),
-        ),
+        )),
       ),
     );
   }
@@ -303,9 +305,20 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
             Text(unit.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.caption(Colors.white60)),
           ]),
         ),
+        if (isCompact(context))
+          PopupMenuButton<MangaMode>(
+            tooltip: 'How pages are shown',
+            icon: Icon(mode.icon, color: fg, size: 20),
+            onSelected: _setMode,
+            itemBuilder: (_) => [
+              for (final m in MangaMode.values)
+                PopupMenuItem(value: m, child: Row(children: [Icon(m.icon, size: 18), const SizedBox(width: 12), Text(m.label)])),
+            ],
+          )
+        else
         for (final m in MangaMode.values)
           InkIconButton(icon: m.icon, tooltip: m.label, active: mode == m, color: fg, onPressed: () => _setMode(m)),
-        if (mode == MangaMode.strip) ...[
+        if (mode == MangaMode.strip && !isCompact(context)) ...[
           InkIconButton(icon: Icons.zoom_out_rounded, tooltip: 'Narrower (Ctrl −)', color: fg, onPressed: () => App.settings.update((s) => s.mangaWidth = (s.mangaWidth - 100).clamp(400, 2000))),
           InkIconButton(icon: Icons.zoom_in_rounded, tooltip: 'Wider (Ctrl +)', color: fg, onPressed: () => App.settings.update((s) => s.mangaWidth = (s.mangaWidth + 100).clamp(400, 2000))),
         ],
@@ -365,9 +378,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
   Widget _chapterEnd() {
     final next = _nextButton();
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
       child: Column(children: [
-        Text(next == null ? 'You’ve reached the last chapter.' : 'End of ${unit.name}', style: InkType.label(Colors.white70)),
+        Text(next == null ? 'You’ve reached the last chapter.' : 'End of ${unit.name}', textAlign: TextAlign.center, style: InkType.label(Colors.white70)),
         if (next != null) ...[const SizedBox(height: 16), next],
       ]),
     );

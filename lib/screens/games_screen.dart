@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../platform/android_native.dart';
 import '../core/services.dart';
 import '../games/games.dart';
 import '../games/scan.dart' show pickGameExe;
@@ -68,8 +69,8 @@ class _GamesScreenState extends State<GamesScreen> {
     if (!App.games.supported) {
       return const Notice(
         icon: Icons.sports_esports_rounded,
-        title: 'Games live in the Windows app',
-        body: 'Ink finds your Steam, Epic and GOG games and starts them for you. Open Ink on your PC to see them here.',
+        title: 'Games need the app',
+        body: 'On a PC, Ink finds your Steam, Epic and GOG games; on Android, the games on your phone. Open the Ink app to see them here.',
       );
     }
     return ListenableBuilder(
@@ -98,7 +99,7 @@ class _GamesScreenState extends State<GamesScreen> {
                   ? 'Looking for games…'
                   : '${everything.length} game${everything.length == 1 ? '' : 's'}${hours >= 1 ? '  ·  ${hours.round()} hours played' : ''}',
               trailing: Wrap(spacing: 10, children: [
-                InkButton(label: 'Add a game', icon: Icons.add_rounded, onPressed: () => _add(context)),
+                if (!onAndroid) InkButton(label: 'Add a game', icon: Icons.add_rounded, onPressed: () => _add(context)),
                 InkButton(label: 'Scan again', icon: Icons.refresh_rounded, busy: games.scanning, onPressed: () => _scan(context)),
               ]),
               bottom: Wrap(spacing: 16, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [

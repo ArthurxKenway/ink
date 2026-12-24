@@ -1,21 +1,8 @@
 package app.ink.bridge
 
-import android.app.Application
-import android.content.Context
 import app.ink.bridge.compat.AndroidHost
-import app.ink.bridge.shosetsu.ShosetsuManager
-import eu.kanade.tachiyomi.network.JavaScriptEngine
-import eu.kanade.tachiyomi.network.NetworkHelper
-import kotlinx.serialization.json.Json
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.addSingleton
 import java.io.File
 import kotlin.system.exitProcess
-
-const val BRIDGE_VERSION = "0.1.0"
-
-/** Highest Aniyomi extensions-lib version whose API this bridge provides. */
-const val EXTENSIONS_LIB = "17"
 
 fun main(args: Array<String>) {
     var port = 0
@@ -45,25 +32,7 @@ fun main(args: Array<String>) {
 
     // Android compatibility layer and the services extensions pull from Injekt.
     AndroidHost.init(dataDir)
-    val app = AndroidHost.application()
-    val json = Json {
-        ignoreUnknownKeys = true
-        explicitNulls = false
-    }
-    Injekt.addSingleton<Application>(app)
-    Injekt.addSingleton<Context>(app)
-    Injekt.addSingleton<Json>(json)
-    Injekt.addSingleton<NetworkHelper>(NetworkHelper(app))
-    Injekt.addSingleton<JavaScriptEngine>(JavaScriptEngine(app))
-
-    val extensions = ExtensionManager(File(dataDir, "extensions"))
-    extensions.loadInstalled()
-    Addons.load(dataDir)
-
-    val shosetsu = ShosetsuManager(File(dataDir, "shosetsu"))
-
-    val server = BridgeServer(extensions, shosetsu, token, port)
-    val url = server.start()
+    val (server, url) = bootBridge(dataDir, token, port)
 
     // Ink waits for exactly this line on stdout.
     println("INK_BRIDGE_LISTENING $url")

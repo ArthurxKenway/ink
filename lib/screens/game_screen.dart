@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/services.dart';
 import '../games/games.dart';
 import '../games/scan.dart' show openFolder;
+import '../platform/form_factor.dart';
 import '../theme/ink_theme.dart';
 import '../ui/art.dart';
 import '../ui/primitives.dart';
@@ -108,7 +109,8 @@ class GameScreen extends StatelessWidget {
                         fallback: Text(
                           g.title,
                           maxLines: 2,
-                          style: InkType.display(Colors.white, size: 48).copyWith(
+                          overflow: TextOverflow.ellipsis,
+                          style: InkType.display(Colors.white, size: isCompact(context) ? 32 : 48).copyWith(
                             fontWeight: FontWeight.w900,
                             height: 1.05,
                             shadows: const [Shadow(color: Colors.black87, blurRadius: 24)],

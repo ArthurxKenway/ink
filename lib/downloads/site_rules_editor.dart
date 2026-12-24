@@ -61,6 +61,7 @@ class SiteRulesEditor extends StatelessWidget {
 /// Adds a rule, or edits [rule].
 Future<void> editSiteRule(BuildContext context, SiteRule? rule) async {
   final host = TextEditingController(text: rule?.host ?? ''), ref = TextEditingController(text: rule?.referer ?? ''), ua = TextEditingController(text: rule?.userAgent ?? '');
+  // Not disposed: the dialog still shows its fields while it fades out.
   String? error;
   await showDialog<void>(
     context: context,
@@ -79,7 +80,7 @@ Future<void> editSiteRule(BuildContext context, SiteRule? rule) async {
           title: Text(rule == null ? 'Add a site rule' : 'Edit the rule for ${rule.host}'),
           content: SizedBox(
             width: 480,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
+            child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
               TextField(controller: host, autofocus: rule == null, decoration: InputDecoration(labelText: 'Site', hintText: 'files.example.org', errorText: error), onSubmitted: (_) => save()),
               const SizedBox(height: 6),
               TextField(controller: ref, decoration: const InputDecoration(labelText: 'Referer', hintText: 'https://example.org/'), onSubmitted: (_) => save()),
@@ -92,7 +93,7 @@ Future<void> editSiteRule(BuildContext context, SiteRule? rule) async {
                 ),
                 onSubmitted: (_) => save(),
               ),
-            ]),
+            ])),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
@@ -102,7 +103,4 @@ Future<void> editSiteRule(BuildContext context, SiteRule? rule) async {
       },
     ),
   );
-  host.dispose();
-  ref.dispose();
-  ua.dispose();
 }

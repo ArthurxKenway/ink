@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../platform/android_native.dart';
+
 /// A running engine process.
 class EngineProcess {
   EngineProcess(this._proc, this.logs);
@@ -14,7 +16,7 @@ class EngineProcess {
   void kill() => _proc.kill();
 }
 
-bool get engineSupported => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+bool get engineSupported => onAndroid || Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
 /// The engine file name for this computer, as TorrServer's releases name them.
 String engineFileName() {
@@ -25,9 +27,16 @@ String engineFileName() {
   return 'TorrServer-linux-$arch';
 }
 
+/// Android only starts programs that came in the APK, unpacked under names like `libaria2c.so`.
+Future<String?> _packed(String name) async {
+  final f = File(p.join(AndroidNative.libs, 'lib$name.so'));
+  return await f.exists() ? f.path : null;
+}
+
 /// Looks for the engine beside the app: `engine/` next to the executable (Windows, Linux),
 /// or `Resources/engine` in the macOS bundle. Any `TorrServer*` file there counts.
 Future<String?> findEngine() async {
+  if (onAndroid) return _packed('torrserver');
   final exeDir = p.dirname(Platform.resolvedExecutable);
   final dirs = [
     p.join(exeDir, 'engine'),
@@ -51,7 +60,7 @@ Future<String?> findEngine() async {
 Future<EngineProcess> spawnEngine(String exe, int port) async {
   final data = Directory(p.join((await getApplicationSupportDirectory()).path, 'engine'));
   await data.create(recursive: true);
-  if (!Platform.isWindows) {
+  if (!Platform.isWindows && !onAndroid) {
     // A copied or unzipped file may have lost its executable bit.
     await Process.run('chmod', ['+x', exe]);
   }
@@ -77,6 +86,7 @@ Future<EngineProcess> spawnEngine(String exe, int port) async {
 /// A bundled program in `engine/` beside the app, by exact name (with `.exe` on Windows);
 /// on Linux and macOS, else one on the PATH.
 Future<String?> findBundled(String name) async {
+  if (onAndroid) return _packed(name);
   final exeDir = p.dirname(Platform.resolvedExecutable);
   final file = Platform.isWindows ? '$name.exe' : name;
   for (final d in [p.join(exeDir, 'engine'), if (Platform.isMacOS) p.join(exeDir, '..', 'Resources', 'engine')]) {
@@ -96,7 +106,7 @@ Future<String?> findBundled(String name) async {
 
 /// Starts a program with no window, keeping its last output lines.
 Future<EngineProcess> spawnProgram(String exe, List<String> args, {String? cwd}) async {
-  if (!Platform.isWindows) await Process.run('chmod', ['+x', exe]);
+  if (!Platform.isWindows && !onAndroid) await Process.run('chmod', ['+x', exe]);
   final proc = await Process.start(exe, args, workingDirectory: cwd);
   final logs = <String>[];
   void keep(String l) {
@@ -118,9 +128,17 @@ Future<String> dataFolder(String name) async {
 
 /// `Downloads/Ink` in your home folder.
 String defaultDownloadDir() {
+  if (onAndroid) return p.join(AndroidNative.downloads, 'Ink');
   final home = Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'] ?? Directory.current.path;
   return p.join(home, 'Downloads', 'Ink');
 }
+
+/// Options aria2 needs on Android, which has no resolver settings file and keeps its
+/// trusted certificates where aria2 doesn't look.
+List<String> get aria2PlatformArgs => [
+      if (onAndroid) '--async-dns=false',
+      if (onAndroid && AndroidNative.certificates != null) '--ca-certificate=${AndroidNative.certificates}',
+    ];
 
 int get selfPid => pid;
 

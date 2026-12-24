@@ -18,5 +18,6 @@ Future<EngineProcess> spawnProgram(String exe, List<String> args, {String? cwd})
 Future<String> dataFolder(String name) async => '';
 String defaultDownloadDir() => '';
 int get selfPid => 0;
+List<String> get aria2PlatformArgs => const [];
 Future<bool> fileExists(String path) async => false;
 Future<void> deleteQuietly(String path) async {}

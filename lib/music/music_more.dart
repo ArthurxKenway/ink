@@ -52,15 +52,16 @@ class _PageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
+    final phone = isCompact(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xl, Gap.xl, Gap.lg),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        if (art != null) ...[SizedBox.square(dimension: 170, child: art), const SizedBox(width: Gap.xl)],
+        if (art != null) ...[SizedBox.square(dimension: phone ? 110 : 170, child: art), SizedBox(width: phone ? Gap.lg : Gap.xl)],
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(kind, style: InkType.label(p.ink)),
             const SizedBox(height: Gap.sm),
-            Text(title, style: InkType.display(p.ink, size: 56).copyWith(fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(title, style: InkType.display(p.ink, size: phone ? 30 : 56).copyWith(fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
             const SizedBox(height: Gap.sm),
             Text(meta, style: InkType.label(p.inkMuted)),
           ]),
@@ -173,7 +174,7 @@ class _ReplayState extends State<_Replay> {
         ),
       ]),
       const SizedBox(height: Gap.sm),
-      Text('What you’ve been listening to. It stays on this computer.', style: InkType.label(p.inkMuted)),
+      Text('What you’ve been listening to. It stays on this device.', style: InkType.label(p.inkMuted)),
       const SizedBox(height: Gap.lg),
       Wrap(spacing: Gap.sm, children: [
         for (final per in ReplayPeriod.values) MusicChip(label: per.label, on: per == _period, onTap: () => setState(() => _period = per)),
@@ -424,6 +425,16 @@ class _LocalMusicState extends State<_LocalMusic> {
     super.dispose();
   }
 
+  /// Android: the phone's Music and Download folders.
+  Future<void> _addUsual() async {
+    final dirs = await local.usualMusicFolders();
+    if (!mounted) return;
+    if (dirs.isEmpty) return toast(context, 'Allow Music and audio for Ink in Android’s settings to play your files.');
+    for (final d in dirs) {
+      await App.music.addLocalFolder(d);
+    }
+  }
+
   Future<void> _addFolder() async {
     final dir = await local.pickMusicFolder();
     if (dir == null || !mounted) return;
@@ -437,7 +448,7 @@ class _LocalMusicState extends State<_LocalMusic> {
     final p = context.ink;
     final m = App.music;
     if (!m.localSupported) {
-      return Center(child: Text('Local Music needs the desktop app.', style: InkType.body(p.inkMuted)));
+      return Center(child: Text('Local Music needs the Ink app.', style: InkType.body(p.inkMuted)));
     }
     final all = m.localSongs;
     final q = _find.text.trim().toLowerCase();
@@ -464,7 +475,7 @@ class _LocalMusicState extends State<_LocalMusic> {
         Padding(
           padding: const EdgeInsets.all(Gap.xl),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Play the music on this computer alongside everything else.', style: InkType.heading(p.ink, size: 20)),
+            Text('Play the music on this device alongside everything else.', style: InkType.heading(p.ink, size: 20)),
             const SizedBox(height: Gap.sm),
             Text(
               'Add the folders your music is in. Ink reads MP3, M4A/AAC, FLAC, WAV, OGG and Opus files with their tags and covers, '
@@ -472,7 +483,10 @@ class _LocalMusicState extends State<_LocalMusic> {
               style: InkType.label(p.inkMuted),
             ),
             const SizedBox(height: Gap.lg),
-            InkButton(label: 'Add a folder', icon: Icons.create_new_folder_outlined, style: InkButtonStyle.primary, onPressed: _addFolder),
+            Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
+              if (onAndroid) InkButton(label: 'Find my music', icon: Icons.library_music_rounded, style: InkButtonStyle.primary, onPressed: _addUsual),
+              InkButton(label: 'Add a folder', icon: Icons.create_new_folder_outlined, style: onAndroid ? InkButtonStyle.ghost : InkButtonStyle.primary, onPressed: _addFolder),
+            ]),
           ]),
         ),
       ]);
@@ -499,10 +513,12 @@ class _LocalMusicState extends State<_LocalMusic> {
             InkIconButton(icon: Icons.create_new_folder_outlined, tooltip: 'Add a folder', size: 40, onPressed: _addFolder),
             InkIconButton(icon: Icons.refresh_rounded, tooltip: 'Look for new music', size: 40, onPressed: m.scanningLocal ? null : m.rescanLocal),
             if (m.scanningLocal) const Padding(padding: EdgeInsets.only(left: Gap.sm), child: SizedBox.square(dimension: 18, child: EnsoSpinner())),
-            const Spacer(),
-            SizedBox(
-              width: 220,
-              height: 34,
+            const SizedBox(width: Gap.sm),
+            Expanded(
+              child: Align(
+              alignment: Alignment.centerRight,
+              child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220, maxHeight: 34),
               child: TextField(
                 controller: _find,
                 style: InkType.label(p.ink),
@@ -517,6 +533,8 @@ class _LocalMusicState extends State<_LocalMusic> {
                   contentPadding: EdgeInsets.zero,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide.none),
                 ),
+              ),
+              ),
               ),
             ),
           ]),
@@ -643,17 +661,18 @@ class _Downloads extends StatelessWidget {
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.md),
-          child: Row(children: [
-            PlayCircle(size: 56, onTap: done.isEmpty ? null : () => m.playList(done, from: 'Downloads')),
-            const SizedBox(width: Gap.lg),
-            InkButton(
+          child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, runSpacing: Gap.sm, children: [
+            Padding(
+              padding: const EdgeInsets.only(right: Gap.sm),
+              child: PlayCircle(size: 56, onTap: done.isEmpty ? null : () => m.playList(done, from: 'Downloads')),
+            ),
+            if (!onAndroid) InkButton(
               label: 'Open folder',
               icon: Icons.folder_open_rounded,
               style: InkButtonStyle.secondary,
               dense: true,
               onPressed: () async => local.revealFolder(await m.downloadFolder()),
             ),
-            const SizedBox(width: Gap.sm),
             InkButton(label: 'Download settings', icon: Icons.tune_rounded, style: InkButtonStyle.ghost, dense: true, onPressed: () => MusicNav.settings?.call()),
           ]),
         ),

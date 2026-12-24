@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
@@ -9,9 +10,11 @@ import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 
 import '../games/scan.dart' as scan;
+import '../platform/android_native.dart';
+import '../platform/platform_io.dart' show pickTypes;
 import 'local_tags.dart';
 
-bool get localMusicSupported => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+bool get localMusicSupported => onAndroid || Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
 /// Looks through [folders] (and the folders in them) for music. Files whose
 /// modified time matches [known] (path → ms) aren't read again. Covers are
@@ -108,9 +111,22 @@ Future<({List<String> all, List<Map<String, Object?>> changed})> scanMusicFolder
   return (all: all, changed: changed);
 }
 
-Future<String?> pickMusicFolder() => getDirectoryPath(confirmButtonText: 'Add this folder');
+Future<String?> pickMusicFolder() async {
+  if (onAndroid && !await AndroidNative.allow('music')) return null;
+  return getDirectoryPath(confirmButtonText: 'Add this folder');
+}
+
+/// The folders phones keep music in, once you let Ink read them. Empty if you don't, and on a computer.
+Future<List<String>> usualMusicFolders() async {
+  if (!onAndroid || !await AndroidNative.allow('music')) return const [];
+  return [for (final d in [AndroidNative.music, AndroidNative.downloads]) if (Directory(d).existsSync()) d];
+}
+
+/// Stands for "wherever you choose": Android asks for the place while saving.
+const _ask = 'android-save:';
 
 Future<String?> pickSaveFile(String suggestedName, List<String> extensions) async {
+  if (onAndroid) return '$_ask$suggestedName';
   final loc = await getSaveLocation(
     suggestedName: suggestedName,
     acceptedTypeGroups: [XTypeGroup(label: extensions.join(', '), extensions: extensions)],
@@ -119,7 +135,7 @@ Future<String?> pickSaveFile(String suggestedName, List<String> extensions) asyn
 }
 
 Future<String?> pickOpenFile(List<String> extensions) async {
-  final f = await openFile(acceptedTypeGroups: [XTypeGroup(label: extensions.join(', '), extensions: extensions)]);
+  final f = await openFile(acceptedTypeGroups: pickTypes(extensions.join(', '), extensions) ?? const []);
   return f?.path;
 }
 
@@ -132,6 +148,7 @@ Future<String?> readTextFile(String path) async {
 }
 
 Future<bool> writeTextFile(String path, String text) async {
+  if (path.startsWith(_ask)) return writeBytesFile(path, utf8.encode(text));
   try {
     await File(path).writeAsString(text);
     return true;
@@ -142,6 +159,7 @@ Future<bool> writeTextFile(String path, String text) async {
 
 Future<bool> writeBytesFile(String path, List<int> bytes) async {
   try {
+    if (path.startsWith(_ask)) return await AndroidNative.save(path.substring(_ask.length), Uint8List.fromList(bytes));
     await File(path).writeAsBytes(bytes);
     return true;
   } catch (_) {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../platform/form_factor.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../theme/ink_theme.dart';
@@ -128,10 +129,11 @@ class _HistoryRow extends StatelessWidget {
               ),
             ),
             AnimatedOpacity(
-              opacity: h ? 1 : 0,
+              opacity: h || touchUi ? 1 : 0,
               duration: const Duration(milliseconds: 120),
               child: Row(children: [
-                if (unit != null)
+                // A tap on the row opens it too; phones have no room for the button.
+                if (unit != null && !isCompact(context))
                   InkButton(
                     label: 'Resume',
                     dense: true,

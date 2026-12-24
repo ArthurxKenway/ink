@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../core/services.dart';
+import '../platform/form_factor.dart';
 import '../theme/ink_theme.dart';
 import '../ui/art.dart';
 import '../ui/primitives.dart';
@@ -153,7 +154,7 @@ class _AddonTitleScreenState extends State<AddonTitleScreen> {
                       const SizedBox(height: 12),
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 680),
-                        child: Text(entry.summary!, maxLines: 4, overflow: TextOverflow.ellipsis, style: InkType.body(Colors.white.withValues(alpha: .8)).copyWith(height: 1.5)),
+                        child: Text(entry.summary!, maxLines: isCompact(context) ? 3 : 4, overflow: TextOverflow.ellipsis, style: InkType.body(Colors.white.withValues(alpha: .8)).copyWith(height: 1.5)),
                       ),
                     ],
                     const SizedBox(height: 18),
@@ -170,14 +171,14 @@ class _AddonTitleScreenState extends State<AddonTitleScreen> {
                                         : 'Play ${next.extra['label'] ?? next.name}',
                         icon: Icons.play_arrow_rounded,
                         style: InkButtonStyle.primary,
-                        large: true,
+                        large: !isCompact(context),
                         autofocus: true,
                         onPressed: next == null ? null : () => playAddonUnit(context, entry, next, units),
                       ),
                       InkButton(
                         label: inList ? 'In your list' : 'Add to list',
                         icon: inList ? Icons.check_rounded : Icons.add_rounded,
-                        large: true,
+                        large: !isCompact(context),
                         onPressed: () => App.library.setInLibrary(entry, !inList, units: units),
                       ),
                     ]),
@@ -272,7 +273,7 @@ class _BigTitle extends StatelessWidget {
           text,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: InkType.display(Colors.white, size: 46).copyWith(fontWeight: FontWeight.w800, height: 1.05),
+          style: InkType.display(Colors.white, size: isCompact(context) ? 30 : 46).copyWith(fontWeight: FontWeight.w800, height: 1.05),
         ),
       );
 }
@@ -330,7 +331,7 @@ class _EpisodeRow extends StatelessWidget {
           decoration: BoxDecoration(color: p.ink.withValues(alpha: h ? .08 : 0), borderRadius: BorderRadius.circular(12)),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
-              width: 168,
+              width: isCompact(context) ? 124 : 168,
               child: AspectRatio(
                 aspectRatio: 16 / 9,
                 child: ClipRRect(

@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../platform/form_factor.dart';
+import '../platform/android_native.dart';
 import '../core/services.dart';
 import '../theme/ink_theme.dart';
 import '../ui/brand.dart' show EnsoSpinner;
@@ -34,6 +36,11 @@ class _HomePage extends MusicPage {
 
 class _SearchPage extends MusicPage {
   const _SearchPage();
+}
+
+/// Your playlists, albums and artists; on wide windows they're in the sidebar.
+class _LibraryPage extends MusicPage {
+  const _LibraryPage();
 }
 
 class _QueuePage extends MusicPage {
@@ -97,11 +104,27 @@ class MusicScreen extends StatefulWidget {
   /// The Now Playing panel on the right.
   static final nowPlaying = ValueNotifier<bool>(true);
 
+  /// Android's Back: the page before, inside Music. False on its first page.
+  static bool back() => _MusicScreenState._open?._backIfDeep() ?? false;
+
   @override
   State<MusicScreen> createState() => _MusicScreenState();
 }
 
 class _MusicScreenState extends State<MusicScreen> {
+  static _MusicScreenState? _open;
+
+  bool _backIfDeep() {
+    if (_stack.length > 1) {
+      _back();
+    } else if (_page is! _HomePage) {
+      _go(const _HomePage(), root: true);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   final List<MusicPage> _stack = [const _HomePage()];
   final List<MusicPage> _forward = [];
   final _query = TextEditingController();
@@ -117,6 +140,7 @@ class _MusicScreenState extends State<MusicScreen> {
   @override
   void initState() {
     super.initState();
+    _open = this;
     m.open();
     MusicScreen.openQueue.addListener(_showQueue);
     MusicScreen.openLyrics.addListener(_showLyrics);
@@ -130,6 +154,7 @@ class _MusicScreenState extends State<MusicScreen> {
 
   @override
   void dispose() {
+    if (_open == this) _open = null;
     MusicScreen.openQueue.removeListener(_showQueue);
     MusicScreen.openLyrics.removeListener(_showLyrics);
     _query.dispose();
@@ -311,22 +336,7 @@ class _MusicScreenState extends State<MusicScreen> {
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
                 width: left,
-                child: _Sidebar(
-                  page: _page,
-                  onHome: () => _go(const _HomePage(), root: true),
-                  onSearch: () {
-                    _go(const _SearchPage(), root: true);
-                    _queryFocus.requestFocus();
-                  },
-                  onSpecial: (w) => _go(_SpecialPage(w)),
-                  onList: _openList,
-                  onArtist: (a) => _go(_ArtistPage(a.name)),
-                  onNewPlaylist: _newPlaylist,
-                  onImport: _importPlaylist,
-                  onImportFile: _importFile,
-                  onImportSongs: _importSongs,
-                  onPage: (pg) => _go(pg, root: true),
-                ),
+                child: _sidebar(),
               ),
               _Resizer(
                 onDrag: (dx) => setState(() => _leftDrag = (left + dx).clamp(220.0, 440.0)),
@@ -354,8 +364,25 @@ class _MusicScreenState extends State<MusicScreen> {
     );
   }
 
+  Widget _sidebar() => _Sidebar(
+      page: _page,
+      onHome: () => _go(const _HomePage(), root: true),
+      onSearch: () {
+        _go(const _SearchPage(), root: true);
+        _queryFocus.requestFocus();
+      },
+      onSpecial: (w) => _go(_SpecialPage(w)),
+      onList: _openList,
+      onArtist: (a) => _go(_ArtistPage(a.name)),
+      onNewPlaylist: _newPlaylist,
+      onImport: _importPlaylist,
+      onImportFile: _importFile,
+      onImportSongs: _importSongs,
+      onPage: (pg) => _go(pg, root: true));
+
   Widget _body() {
     return switch (_page) {
+      _LibraryPage() => _sidebar(),
       _HomePage() => _Home(onSearch: _search, onSpecial: (w) => _go(w == 'downloads' ? const _DownloadsPage() : _SpecialPage(w)), onHistory: () => _go(const _HistoryPage())),
       _ExplorePage() => _Explore(onPlaylists: (q) => _search(q, only: MusicFilter.playlists), onSearch: _search),
       _ReplayPage() => const _Replay(),
@@ -478,7 +505,7 @@ class _NavBar extends StatelessWidget {
       child: Row(children: [
         InkIconButton(icon: Icons.chevron_left_rounded, tooltip: 'Go back', size: 32, onPressed: canBack ? onBack : null),
         const SizedBox(width: Gap.xs),
-        InkIconButton(icon: Icons.chevron_right_rounded, tooltip: 'Go forward', size: 32, onPressed: canForward ? onForward : null),
+        if (!isCompact(context)) InkIconButton(icon: Icons.chevron_right_rounded, tooltip: 'Go forward', size: 32, onPressed: canForward ? onForward : null),
         const SizedBox(width: Gap.md),
         Flexible(
           child: RawAutocomplete<String>(
@@ -497,9 +524,9 @@ class _NavBar extends StatelessWidget {
             optionsViewBuilder: (context, select, options) => _Suggestions(options: options.toList(), onSelect: select, query: query.text),
           ),
         ),
-        const Spacer(),
-        InkIconButton(icon: Icons.picture_in_picture_alt_rounded, tooltip: 'Mini player · P', size: 32, onPressed: MiniPlayer.enter),
-        InkIconButton(icon: Icons.keyboard_rounded, tooltip: 'Keyboard shortcuts · Ctrl+/', size: 32, onPressed: () => _shortcutsHelp(context)),
+        if (!touchUi) const Spacer(),
+        if (!touchUi) InkIconButton(icon: Icons.picture_in_picture_alt_rounded, tooltip: 'Mini player · P', size: 32, onPressed: MiniPlayer.enter),
+        if (!touchUi) InkIconButton(icon: Icons.keyboard_rounded, tooltip: 'Keyboard shortcuts · Ctrl+/', size: 32, onPressed: () => _shortcutsHelp(context)),
         InkIconButton(icon: Icons.tune_rounded, tooltip: 'Music settings', size: 32, active: page is _SettingsPage, onPressed: () => MusicNav.settings?.call()),
       ]),
     );
@@ -686,7 +713,8 @@ class _SidebarState extends State<_Sidebar> {
     final page = widget.page;
     final items = _items();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _Panel(
+      // Phones have these in the tabs along the top.
+      if (!isCompact(context)) _Panel(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: Gap.sm),
           child: Column(children: [
@@ -962,6 +990,7 @@ class _CompactTabs extends StatelessWidget {
       height: 46,
       child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(Gap.lg, Gap.sm, Gap.lg, Gap.sm), children: [
         tab('Home', page is _HomePage, const _HomePage()),
+        tab('Your Library', page is _LibraryPage, const _LibraryPage()),
         tab('Search', page is _SearchPage, const _SearchPage()),
         tab('Explore', page is _ExplorePage, const _ExplorePage()),
         tab('Liked Songs', (page is _SpecialPage && (page as _SpecialPage).which == 'liked'), const _SpecialPage('liked')),
@@ -986,7 +1015,7 @@ class _Setup extends StatelessWidget {
     final p = context.ink;
     final body = switch (m.setup) {
       MusicSetup.checking => const Center(child: EnsoSpinner()),
-      MusicSetup.unsupported => Text('Music needs the desktop app (Windows or Linux).', style: InkType.body(p.inkMuted)),
+      MusicSetup.unsupported => Text('Music needs the Ink app.', style: InkType.body(p.inkMuted)),
       _ => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           const LikedArt(size: 72, radius: 10),
           const SizedBox(height: Gap.xl),
@@ -994,7 +1023,7 @@ class _Setup extends StatelessWidget {
           const SizedBox(height: Gap.md),
           Text(
             'Search and play songs, albums, playlists and radio from YouTube Music. Ink uses yt-dlp, a free, open-source '
-            'tool, to find them. It downloads yt-dlp (about 25 MB) from yt-dlp’s own GitHub releases, checks it '
+            'tool, to find them. It downloads yt-dlp (about ${onAndroid ? 3 : 25} MB) from yt-dlp’s own GitHub releases, checks it '
             'against the published checksum, and keeps it up to date.',
             style: InkType.body(p.inkMuted),
           ),

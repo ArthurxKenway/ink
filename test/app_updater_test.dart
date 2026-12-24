@@ -84,6 +84,15 @@ void main() {
     expect(parseShaFile('${'b' * 64}  InkSetup-1.2.3.exe\n'), 'b' * 64);
   });
 
+  test('Android takes the APK, Windows the installer', () {
+    final both = release('v1.2.3');
+    (both['assets'] as List).insert(0, {'name': 'Ink-1.2.3-android-arm64.apk', 'browser_download_url': 'https://example.invalid/a.apk', 'size': 9, 'digest': 'sha256:${'d' * 64}'});
+    expect(parseRelease(both)!.assetName, 'InkSetup-1.2.3.exe');
+    expect(parseRelease(both, android: true)!.assetName, 'Ink-1.2.3-android-arm64.apk');
+    expect(parseRelease(both, android: true)!.sha256, 'd' * 64);
+    expect(parseRelease(release('v1.2.3'), android: true), isNull, reason: 'a release without an APK');
+  });
+
   test('a newer release downloads, then installs on exit', () async {
     final host = FakeHost({'https://api.github.com/repos/o/r/releases/latest': jsonEncode(release('v1.1.0', digest: 'sha256:${'c' * 64}'))});
     final u = AppUpdater(host: host, settings: settings(), repo: 'o/r');

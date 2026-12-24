@@ -47,12 +47,12 @@ class _ViewerState extends State<_Viewer> {
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
       child: Focus(
         autofocus: true,
-        child: Stack(children: [
+        child: SafeArea(child: Stack(children: [
           // A click on the dark around the picture closes it.
           Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: close)),
           Positioned.fill(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(40, 64, 40, 40),
+              padding: MediaQuery.sizeOf(context).shortestSide < 600 ? const EdgeInsets.fromLTRB(12, 60, 12, 12) : const EdgeInsets.fromLTRB(40, 64, 40, 40),
               child: InteractiveViewer(
                 transformationController: _zoom,
                 minScale: 1,
@@ -99,7 +99,7 @@ class _ViewerState extends State<_Viewer> {
               child: IconButton(tooltip: 'Close (Esc)', icon: const Icon(Icons.close_rounded, color: Colors.white), onPressed: close),
             ),
           ),
-        ]),
+        ])),
       ),
     );
   }

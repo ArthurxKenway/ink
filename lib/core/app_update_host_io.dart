@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../platform/android_native.dart';
 import 'app_updater.dart' show UpdateError, compareVersions;
 
 /// The installer leaves this file in the folder; it lists what it put there.
@@ -13,7 +14,7 @@ const installMarker = '.ink-install';
 class AppUpdateHost {
   AppUpdateHost({String? exeDir, Directory? downloads})
       : _exeDir = exeDir ?? p.dirname(Platform.resolvedExecutable),
-        _downloads = downloads ?? Directory(p.join(Directory.systemTemp.path, 'ink-update'));
+        _downloads = downloads ?? Directory(p.join(onAndroid ? AndroidNative.cache : Directory.systemTemp.path, 'ink-update'));
   final String _exeDir;
   final Directory _downloads;
 
@@ -31,9 +32,10 @@ class AppUpdateHost {
 
   late final String? _version = _marker();
 
-  String? get installDir => _version == null ? null : _exeDir;
+  /// On Android, Ink is always installed; Android knows where.
+  String? get installDir => onAndroid ? '' : (_version == null ? null : _exeDir);
 
-  String? get installedVersion => (_version == null || _version.isEmpty) ? null : _version;
+  String? get installedVersion => onAndroid ? AndroidNative.version : (_version == null || _version.isEmpty) ? null : _version;
 
   HttpClient _client() => HttpClient()
     ..userAgent = 'Ink-Updater'
@@ -101,6 +103,16 @@ class AppUpdateHost {
   Future<String> _sha(File f) async => (await sha256.bind(f.openRead()).first).toString();
 
   Future<void> runInstaller(String file, String dir, {required bool silent, required bool relaunch}) async {
+    if (onAndroid) {
+      switch (await AndroidNative.call<String>('installApk', file)) {
+        case 'started':
+          return;
+        case 'permission':
+          throw const UpdateError('Allow Ink to install apps on the screen that opened, then try again.');
+        default:
+          throw const UpdateError('Android couldn’t open the update.');
+      }
+    }
     await Process.start(
       file,
       ['--update', '--dir=$dir', if (silent) '--silent', if (relaunch) '--relaunch'],
@@ -112,7 +124,7 @@ class AppUpdateHost {
     try {
       if (!await _downloads.exists()) return;
       await for (final e in _downloads.list()) {
-        final m = RegExp(r'^InkSetup-(.+)\.exe(\.part)?$', caseSensitive: false).firstMatch(p.basename(e.path));
+        final m = RegExp(r'^(?:InkSetup|Ink)-(.+?)(?:-android-arm64\.apk|\.exe)(\.part)?$', caseSensitive: false).firstMatch(p.basename(e.path));
         if (m == null) continue;
         if (m.group(2) != null || compareVersions(m.group(1)!, current) <= 0) await e.delete();
       }

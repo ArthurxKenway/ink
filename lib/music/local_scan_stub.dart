@@ -7,6 +7,8 @@ Future<({List<String> all, List<Map<String, Object?>> changed})> scanMusicFolder
 
 Future<String?> pickMusicFolder() async => null;
 
+Future<List<String>> usualMusicFolders() async => const [];
+
 Future<String?> pickSaveFile(String suggestedName, List<String> extensions) async => null;
 
 Future<String?> pickOpenFile(List<String> extensions) async => null;

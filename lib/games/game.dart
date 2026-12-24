@@ -5,6 +5,7 @@ enum GameSource {
   steam('Steam'),
   epic('Epic'),
   gog('GOG'),
+  android('On this phone'),
   manual('Added by you');
 
   const GameSource(this.label);
@@ -172,7 +173,8 @@ class Game {
     launchUri = s.launchUri ?? launchUri;
     steamAppId = s.steamAppId ?? steamAppId;
     // Local Steam art beats anything found online.
-    cover = s.cover ?? cover;
+    // A phone game only brings its icon, which never beats a real cover.
+    if (source != GameSource.android || cover == null) cover = s.cover ?? cover;
     hero = s.hero ?? hero;
     logo = s.logo ?? logo;
     header = s.header ?? header;

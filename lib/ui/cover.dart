@@ -89,6 +89,10 @@ class _Fallback extends StatelessWidget {
           colors: [Color.lerp(cloth, Colors.white, .05)!, Color.lerp(cloth, Colors.black, .25)!],
         ),
       ),
+      // Too small for the title (a row in History): just its first letter.
+      child: LayoutBuilder(builder: (context, box) => box.maxWidth < 80 ? Center(
+        child: Text(title.isEmpty ? '?' : title.characters.first.toUpperCase(), style: InkType.heading(p.ink.withValues(alpha: .9), size: 20).copyWith(fontWeight: FontWeight.w800)),
+      ) : Padding(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -101,7 +105,7 @@ class _Fallback extends StatelessWidget {
             style: InkType.heading(p.ink.withValues(alpha: .9), size: 17).copyWith(fontWeight: FontWeight.w800, height: 1.15),
           ),
         ],
-      ),
+      ))),
     );
   }
 }

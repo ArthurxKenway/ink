@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:file_selector/file_selector.dart' show XTypeGroup;
 import 'package:http/http.dart' as http;
 
 import 'contracts.dart';
@@ -112,6 +113,12 @@ Future<String?> openTextFile({List<String> extensions = const ['json'], String l
 Future<String?> pickImageFile({String folder = 'art'}) async => null;
 
 Future<void> revealFile(String path) async {}
+
+bool get canRevealFiles => false;
+
+List<XTypeGroup>? pickTypes(String label, List<String> extensions) => [XTypeGroup(label: label, extensions: extensions)];
+
+Future<void> writeFileBytes(String path, Uint8List bytes) => throw UnsupportedError('files');
 
 /// Browsers resolve names themselves; nothing to switch here.
 void setDnsOverHttps(String? provider) {}

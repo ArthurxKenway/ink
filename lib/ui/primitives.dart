@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../platform/form_factor.dart';
 import '../core/models.dart';
 import '../theme/ink_theme.dart';
 
@@ -107,6 +108,9 @@ class _HoverState extends State<Hover> {
     Widget child = widget.builder(context, _h || _f);
     if (widget.zoom) {
       child = AnimatedScale(scale: _f ? 1.06 : 1, duration: const Duration(milliseconds: 160), curve: Curves.easeOutCubic, child: child);
+    }
+    if (touchUi && widget.onMenu != null) {
+      child = GestureDetector(onLongPressStart: (d) => widget.onMenu!(d.globalPosition), child: child);
     }
     return FocusableActionDetector(
       focusNode: widget.focusNode,
@@ -317,8 +321,12 @@ class InkButton extends StatelessWidget {
                     Padding(padding: const EdgeInsets.only(right: 8), child: leading)
                   else if (icon != null)
                     Padding(padding: EdgeInsets.only(right: large ? 10 : 7), child: Icon(icon, size: iconSize, color: fg)),
-                  Text(label,
-                      style: InkType.label(fg).copyWith(fontSize: large ? 18 : (dense ? 13 : 14.5), fontWeight: large ? FontWeight.w800 : FontWeight.w600)),
+                  Flexible(
+                    child: Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: InkType.label(fg).copyWith(fontSize: large ? 18 : (dense ? 13 : 14.5), fontWeight: large ? FontWeight.w800 : FontWeight.w600)),
+                  ),
                 ],
               ),
             ),
@@ -375,12 +383,17 @@ class SectionLabel extends StatelessWidget {
     final p = context.ink;
     return Row(
       children: [
-        Text(text, style: InkType.heading(p.ink, size: 20).copyWith(fontWeight: FontWeight.w700)),
-        if (count != null) ...[
-          const SizedBox(width: 10),
-          Text('$count', style: InkType.numeric(p.inkFaint, size: 14)),
-        ],
-        const Spacer(),
+        Expanded(
+          child: Row(children: [
+            Flexible(
+              child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.heading(p.ink, size: 20).copyWith(fontWeight: FontWeight.w700)),
+            ),
+            if (count != null) ...[
+              const SizedBox(width: 10),
+              Text('$count', style: InkType.numeric(p.inkFaint, size: 14)),
+            ],
+          ]),
+        ),
         ?trailing,
       ],
     );
@@ -463,7 +476,10 @@ class Segmented<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
-    return Container(
+    // Large text on a small phone: shrink a little rather than run off the edge.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Container(
       height: 38,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(color: p.ink.withValues(alpha: .07), borderRadius: BorderRadius.circular(99)),
@@ -495,6 +511,7 @@ class Segmented<T> extends StatelessWidget {
               },
             ),
         ],
+      ),
       ),
     );
   }
@@ -750,13 +767,21 @@ class PageHeader extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(title.titleCaps, style: InkType.display(p.ink, size: 40).copyWith(fontWeight: FontWeight.w800), maxLines: 1),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(subtitle ?? ' ', style: InkType.caption(p.inkMuted).copyWith(fontSize: 14)),
+                    if (narrow)
+                      Text(
+                        title.titleCaps,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: InkType.display(p.ink, size: title.length > 16 ? 25 : 34).copyWith(fontWeight: FontWeight.w800, height: 1.15),
+                      )
+                    else
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(title.titleCaps, style: InkType.display(p.ink, size: 40).copyWith(fontWeight: FontWeight.w800), maxLines: 1),
+                      ),
+                    if (!narrow || subtitle != null) SizedBox(height: narrow ? 6 : 10),
+                    if (!narrow || subtitle != null) Text(subtitle ?? ' ', style: InkType.caption(p.inkMuted).copyWith(fontSize: 14)),
                   ],
                 ),
               ),
@@ -766,13 +791,25 @@ class PageHeader extends StatelessWidget {
           // On a phone the page's actions drop below the title and may scroll sideways.
           if (narrow && trailing != null) ...[
             const SizedBox(height: Gap.md),
-            SingleChildScrollView(scrollDirection: Axis.horizontal, child: trailing),
+            if (trailing is HeaderTools) trailing! else SingleChildScrollView(scrollDirection: Axis.horizontal, child: trailing),
           ],
           if (bottom != null) ...[SizedBox(height: narrow ? 18 : 26), bottom!],
         ],
       ),
     );
   }
+}
+
+/// A page header's controls in a row. On a phone they fill the width, the search
+/// field taking whatever the others leave.
+class HeaderTools extends StatelessWidget {
+  const HeaderTools({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.sizeOf(context).width < 720
+      ? Row(children: [for (final c in children) c is InkSearchField ? Expanded(child: c) : c])
+      : Row(mainAxisSize: MainAxisSize.min, children: children);
 }
 
 /// "‹ Back" in small capitals, for pages opened on top of another.
@@ -881,9 +918,11 @@ String relativeTime(DateTime t) {
 /// A short message at the bottom of the window. Pass [action] + [onAction] for Undo.
 void toast(BuildContext context, String message, {String? action, VoidCallback? onAction}) {
   final p = context.ink;
+  final room = MediaQuery.sizeOf(context).width - 24;
   ScaffoldMessenger.maybeOf(context)
     ?..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
+      width: room < 460 ? room : null,
       content: Row(children: [
         Container(width: 8, height: 8, decoration: BoxDecoration(color: p.seal, shape: BoxShape.circle)),
         const SizedBox(width: 12),
@@ -913,18 +952,26 @@ Future<bool> confirm(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(28, 26, 28, 22),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: InkType.heading(p.ink, size: 22).copyWith(fontWeight: FontWeight.w700)),
-              const SizedBox(height: Gap.md),
-              Text(body, style: InkType.body(p.inkMuted).copyWith(fontSize: 14.5)),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: InkType.heading(p.ink, size: 22).copyWith(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: Gap.md),
+                    Text(body, style: InkType.body(p.inkMuted).copyWith(fontSize: 14.5)),
+                  ]),
+                ),
+              ),
               const SizedBox(height: 26),
               Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 InkButton(label: 'Cancel', style: InkButtonStyle.ghost, onPressed: () => Navigator.of(context).pop(false)),
                 const SizedBox(width: Gap.sm),
-                InkButton(
-                  label: action,
-                  autofocus: true,
-                  style: danger ? InkButtonStyle.danger : InkButtonStyle.primary,
-                  onPressed: () => Navigator.of(context).pop(true),
+                Flexible(
+                  child: InkButton(
+                    label: action,
+                    autofocus: true,
+                    style: danger ? InkButtonStyle.danger : InkButtonStyle.primary,
+                    onPressed: () => Navigator.of(context).pop(true),
+                  ),
                 ),
               ]),
             ]),

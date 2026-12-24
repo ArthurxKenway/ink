@@ -188,7 +188,7 @@ class _SourceScreenState extends State<SourceScreen> {
           child: PageHeader(
             onBack: () => Navigator.of(context).maybePop(),
             title: widget.source.name,
-            trailing: Row(children: [
+            trailing: HeaderTools(children: [
               InkSearchField(
                 hint: 'Search ${widget.source.name}',
                 width: 260,
@@ -355,10 +355,13 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                     Row(children: [
                       ExtIcon(url: s.iconUrl, name: s.name, size: 20),
                       const SizedBox(width: Gap.sm),
-                      Text(s.name, style: InkType.title(p.ink)),
-                      const SizedBox(width: Gap.sm),
-                      if (snap.hasData) Text('${snap.data!.entries.length}', style: InkType.numeric(p.inkFaint)),
-                      const Spacer(),
+                      Expanded(
+                        child: Row(children: [
+                          Flexible(child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.title(p.ink))),
+                          const SizedBox(width: Gap.sm),
+                          if (snap.hasData) Text('${snap.data!.entries.length}', style: InkType.numeric(p.inkFaint)),
+                        ]),
+                      ),
                       if (snap.hasData && snap.data!.entries.isNotEmpty)
                         InkButton(
                           label: 'See all',

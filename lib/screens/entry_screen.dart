@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../sources/source.dart';
+import '../platform/form_factor.dart';
 import '../theme/ink_theme.dart';
 import '../ui/art.dart';
 import '../ui/cover.dart';
@@ -111,6 +112,7 @@ class _EntryScreenState extends State<EntryScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
+    final phone = isCompact(context);
     return ListenableBuilder(
       listenable: App.library,
       builder: (context, _) {
@@ -162,12 +164,13 @@ class _EntryScreenState extends State<EntryScreen> {
                 ),
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(Gap.page + 8, 22, Gap.page, 36),
-                    child: Row(
+                    padding: phone ? EdgeInsets.fromLTRB(Gap.page, 16, Gap.page, 20) : EdgeInsets.fromLTRB(Gap.page + 8, 22, Gap.page, 36),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
-                          width: 210,
+                          width: phone ? 116 : 210,
                           child: AspectRatio(
                             aspectRatio: 2 / 3,
                             child: DecoratedBox(
@@ -184,10 +187,17 @@ class _EntryScreenState extends State<EntryScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 44),
-                        Expanded(child: _header(context, inLib, next, started, readCount)),
+                        SizedBox(width: phone ? 16 : 44),
+                        Expanded(
+                          child: phone
+                              ? _titles(context, true)
+                              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [_titles(context, false), _about(context, inLib, next, started)]),
+                        ),
                       ],
                     ),
+                    // On a phone everything below the title takes the full width.
+                    if (phone) _about(context, inLib, next, started),
+                    ]),
                   ),
                 ),
                 SliverToBoxAdapter(
@@ -296,7 +306,8 @@ class _EntryScreenState extends State<EntryScreen> {
 
   static void _noop() {}
 
-  Widget _header(BuildContext context, bool inLib, Unit? next, bool started, int readCount) {
+  /// Source, title and author.
+  Widget _titles(BuildContext context, bool phone) {
     final p = context.ink;
     final src = App.extensions.refOf(entry.sourceId);
     final author = entry.author == null ? '' : tidyText(entry.author!);
@@ -308,7 +319,7 @@ class _EntryScreenState extends State<EntryScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 6),
-        if (over.isNotEmpty) ...[Text(over.toUpperCase(), style: InkType.label(p.inkMuted).copyWith(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.6)), const SizedBox(height: 14)],
+        if (over.isNotEmpty) ...[Text(over.toUpperCase(), maxLines: 2, overflow: TextOverflow.ellipsis, style: InkType.label(p.inkMuted).copyWith(fontSize: phone ? 10.5 : 12, fontWeight: FontWeight.w800, letterSpacing: phone ? 1 : 1.6)), SizedBox(height: phone ? 8 : 14)],
         if (_art?.logo != null)
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440, maxHeight: 150),
@@ -316,11 +327,11 @@ class _EntryScreenState extends State<EntryScreen> {
               sources: [_art!.logo],
               fit: BoxFit.contain,
               alignment: Alignment.centerLeft,
-              fallback: SelectableText(entry.title, style: InkType.display(p.ink, size: 40).copyWith(fontWeight: FontWeight.w800, height: 1.08)),
+              fallback: SelectableText(entry.title, style: InkType.display(p.ink, size: phone ? 22 : 40).copyWith(fontWeight: FontWeight.w800, height: 1.08)),
             ),
           )
         else
-        SelectableText(entry.title, style: InkType.display(p.ink, size: entry.title.length > 60 ? 30 : (entry.title.length > 32 ? 36 : 44)).copyWith(fontWeight: FontWeight.w800, height: 1.08, letterSpacing: -.4)),
+        SelectableText(entry.title, style: InkType.display(p.ink, size: phone ? (entry.title.length > 60 ? 18 : (entry.title.length > 32 ? 21 : 26)) : (entry.title.length > 60 ? 30 : (entry.title.length > 32 ? 36 : 44))).copyWith(fontWeight: FontWeight.w800, height: 1.08, letterSpacing: -.4)),
         if (author.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text.rich(
@@ -330,12 +341,23 @@ class _EntryScreenState extends State<EntryScreen> {
             ]),
           ),
         ],
+      ],
+    );
+  }
+
+  /// Genres, buttons, your list and the summary.
+  Widget _about(BuildContext context, bool inLib, Unit? next, bool started) {
+    final p = context.ink;
+    final phone = isCompact(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         if (entry.genres.isNotEmpty) ...[
           const SizedBox(height: 18),
           Wrap(spacing: 6, runSpacing: 6, children: [for (final g in entry.genres.map(tidyText).where((g) => g.isNotEmpty).take(12)) TagChip(g)]),
         ],
-        const SizedBox(height: 28),
-        Row(children: [
+        SizedBox(height: phone ? 20 : 28),
+        Wrap(spacing: Gap.sm, runSpacing: 10, children: [
           InkButton(
             label: next == null
                 ? (entry.kind.reads ? 'Start reading' : 'Start watching')
@@ -345,7 +367,6 @@ class _EntryScreenState extends State<EntryScreen> {
             autofocus: !entry.isListOnly,
             onPressed: next == null ? null : () => openUnit(context, entry, next, units),
           ),
-          const SizedBox(width: Gap.sm),
           InkButton(
             label: inLib ? 'In your library' : 'Add to library',
             icon: inLib ? Icons.check_circle_rounded : Icons.add_rounded,
@@ -463,6 +484,7 @@ class _UnitRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.ink;
     final read = progress?.read ?? false;
+    final phone = isCompact(context);
     final partial = !read && (progress?.position ?? 0) > 0;
     return Hover(
       onTap: onOpen,
@@ -487,7 +509,7 @@ class _UnitRow extends StatelessWidget {
                 child: Row(
                   children: [
                     SizedBox(
-                      width: 64,
+                      width: phone ? 38 : 64,
                       child: Text(
                         '${index + 1}',
                         style: InkType.numeric(read ? p.inkFaint : (current ? p.seal : p.inkMuted), size: 14),
@@ -514,7 +536,7 @@ class _UnitRow extends StatelessWidget {
                           style: InkType.numeric(p.seal, size: 12),
                         ),
                       ),
-                    if (unit.scanlator != null)
+                    if (unit.scanlator != null && !phone)
                       Padding(
                         padding: const EdgeInsets.only(left: Gap.lg),
                         child: Text(unit.scanlator!, maxLines: 1, style: InkType.caption(p.inkFaint)),
@@ -524,8 +546,8 @@ class _UnitRow extends StatelessWidget {
                         padding: const EdgeInsets.only(left: Gap.lg),
                         child: Text(_date(unit.date!), style: InkType.caption(p.inkFaint)),
                       ),
-                    SizedBox(
-                      width: 38,
+                    if (!phone || h || read) SizedBox(
+                      width: phone ? 28 : 38,
                       child: h
                           ? InkIconButton(
                               icon: read ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,

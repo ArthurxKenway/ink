@@ -105,10 +105,12 @@ class TitleCard extends StatelessWidget {
       child: Column(mainAxisAlignment: MainAxisAlignment.end, crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (icon != null) Icon(icon, color: Colors.white.withValues(alpha: .5), size: 26),
         if (icon != null) const SizedBox(height: 8),
-        Text(title,
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
-            style: InkType.heading(p.ink, size: 17).copyWith(fontWeight: FontWeight.w800, height: 1.15)),
+        Flexible(
+          child: Text(title,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: InkType.heading(p.ink, size: 17).copyWith(fontWeight: FontWeight.w800, height: 1.15)),
+        ),
       ]),
     );
   }

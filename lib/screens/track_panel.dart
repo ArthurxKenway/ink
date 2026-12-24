@@ -63,7 +63,6 @@ class TrackPanel extends StatelessWidget {
               ],
             ),
           );
-          c.dispose();
           if (r != null) edit((t) => t.notes = r.trim());
         }
 

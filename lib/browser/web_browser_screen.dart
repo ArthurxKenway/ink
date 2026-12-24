@@ -1,36 +1,21 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:webview_windows/webview_windows.dart';
 
 import '../core/models.dart';
 import '../core/services.dart';
 import '../downloads/downloads_drawer.dart';
 import '../downloads/local_download_engine.dart';
+import '../platform/android_native.dart';
+import '../platform/form_factor.dart';
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
 import 'ad_block.dart';
-import 'unblock_proxy.dart';
 import 'web_address.dart';
+import 'web_engine.dart';
 
-/// The embedded browser needs WebView2, so the Windows app.
-bool get webBrowserSupported => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
-
-bool _environmentSet = false;
-Future<void>? _environment;
-
-/// WebView2's start-up options apply to the whole app and can be set once, before
-/// the first WebView: pages go through Ink's proxy (unblocking and ad blocking).
-Future<void> ensureWebEnvironment() => _environment ??= () async {
-      if (_environmentSet) return;
-      _environmentSet = true;
-      final port = await UnblockProxy.instance.start();
-      if (port != null) {
-        await WebviewController.initializeEnvironment(additionalArguments: '--proxy-server=http://127.0.0.1:$port');
-      }
-    }();
+export 'web_engine.dart' show webBrowserSupported, ensureWebEnvironment;
 
 /// Pages the Web tab is asked to open in a new tab (from News, say).
 final webOpenRequests = ValueNotifier<String?>(null);
@@ -38,11 +23,14 @@ final webOpenRequests = ValueNotifier<String?>(null);
 /// One browser tab: its own WebView and what it's showing.
 class _Tab {
   _Tab(this.web);
-  final WebviewController web;
-  final subs = <StreamSubscription<Object?>>[];
+  final WebPage web;
 
-  /// The ad-blocking page script, while it's added.
-  String? adScript;
+  /// Whether the ad-blocking page script is added.
+  bool adScript = false;
+
+  /// A page to load once you open this tab (Android loads tabs from last time one at a time).
+  String? waiting;
+  DateTime? gone;
   bool ready = false, loading = false, canBack = false, canForward = false;
 
   /// Hidden while another tab, or another part of Ink, is in front.
@@ -53,12 +41,7 @@ class _Tab {
   bool get blank => url == 'about:blank' || url.isEmpty;
   String get label => title.isNotEmpty ? title : (blank ? 'New tab' : (Uri.tryParse(url)?.host ?? url));
 
-  Future<void> dispose() async {
-    for (final s in subs) {
-      await s.cancel();
-    }
-    await web.dispose();
-  }
+  Future<void> dispose() => web.dispose();
 }
 
 /// A web browser inside Ink, with tabs and ad blocking. Magnet links and file
@@ -67,10 +50,28 @@ class WebBrowserScreen extends StatefulWidget {
   const WebBrowserScreen({super.key});
   @override
   State<WebBrowserScreen> createState() => _WebBrowserScreenState();
+
+  /// Android's Back inside the page. False when there's nothing to go back to.
+  static bool back() => onAndroid && _WebBrowserScreenState.back();
 }
 
 class _WebBrowserScreenState extends State<WebBrowserScreen> {
   static const maxTabs = 20;
+
+  /// Android's Back: leaves a full-screen video, then goes back a page. False when
+  /// there's nothing to go back to here.
+  static bool back() {
+    if (AndroidNative.webFullscreen) {
+      AndroidNative.call<void>('webExitFullscreen');
+      return true;
+    }
+    final t = _open?.tab;
+    if (t == null || !t.canBack) return false;
+    t.web.back();
+    return true;
+  }
+
+  static _WebBrowserScreenState? _open;
   final tabs = <_Tab>[];
   int current = 0;
   final _address = TextEditingController();
@@ -91,6 +92,7 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
     if (on != _onScreen) {
       _onScreen = on;
       _syncHidden();
+      if (on && tab != null) _wake(tab!);
     }
   }
 
@@ -115,6 +117,7 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
   @override
   void initState() {
     super.initState();
+    _open = this;
     _adsWere = AdBlocker.instance.enabled;
     App.settings.addListener(_onSettings);
     webOpenRequests.addListener(_onOpenRequest);
@@ -157,7 +160,7 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
       toast(context, 'You have $maxTabs tabs open. Close one first.');
       return;
     }
-    final t = _Tab(WebviewController());
+    final t = _Tab(WebPage());
     tabs.add(t);
     if (select) _select(tabs.length - 1);
     void up(void Function() f) {
@@ -166,27 +169,31 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
     }
 
     try {
-      await t.web.initialize();
-      await t.web.setBackgroundColor(const Color(0xFF0A0D12));
-      // New windows come to Ink: tabs for your clicks, blocked pop-ups otherwise.
-      await t.web.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
-      await _applyAdScript(t);
-      t.subs
-        ..add(t.web.url.listen((u) {
+      t.web
+        ..onUrl = (u) {
           up(() => t.url = u);
           if (t == tab && !_addressFocus.hasFocus) _address.text = t.blank ? '' : u;
           _save();
-        }))
-        ..add(t.web.title.listen((s) => up(() => t.title = s)))
-        ..add(t.web.loadingState.listen((s) => up(() => t.loading = s == LoadingState.loading)))
-        ..add(t.web.historyChanged.listen((h) => up(() {
-              t.canBack = h.canGoBack;
-              t.canForward = h.canGoForward;
-            })))
-        ..add(t.web.intercepts.listen((i) => _intercepted(t, i)));
+        }
+        ..onTitle = ((v) => up(() => t.title = v))
+        ..onLoading = ((on) => up(() => t.loading = on))
+        ..onHistory = ((back, forward) => up(() {
+              t.canBack = back;
+              t.canForward = forward;
+            }))
+        ..onRequest = ((i) => _intercepted(t, i))
+        ..onGone = () => _restart(t);
+      await t.web.start();
+      await _applyAdScript(t);
       up(() => t.ready = true);
       _syncHidden();
-      if (url != null) await t.web.loadUrl(url);
+      if (url != null && onAndroid && !select) {
+        // Phones have less memory: a tab from last time loads when you open it.
+        t.url = t.waiting = url;
+        if (t == tab) _wake(t);
+      } else if (url != null) {
+        await t.web.load(url);
+      }
       if (select && url == null) _addressFocus.requestFocus();
     } on PlatformException catch (e) {
       up(() => t.error = e.message ?? '$e');
@@ -195,15 +202,39 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
     }
   }
 
+  void _wake(_Tab t) {
+    final u = t.waiting;
+    if (u == null || !t.ready) return;
+    t.waiting = null;
+    t.web.load(u);
+  }
+
+  /// Android closed a page to free memory: make it anew, and load it when you look at it.
+  Future<void> _restart(_Tab t) async {
+    if (!mounted || !tabs.contains(t)) return;
+    final now = DateTime.now();
+    if (t.gone != null && now.difference(t.gone!) < const Duration(seconds: 20)) {
+      return setState(() => t.error = 'This page keeps running out of memory.');
+    }
+    t.gone = now;
+    setState(() {
+      t.ready = t.loading = t.canBack = t.canForward = t.hidden = t.adScript = false;
+      if (!t.blank) t.waiting = t.url;
+    });
+    await t.web.start();
+    await _applyAdScript(t);
+    if (!mounted) return;
+    setState(() => t.ready = true);
+    _syncHidden();
+    if (t == tab && _onScreen) _wake(t);
+  }
+
   /// Adds or removes the page script to follow the ad-blocking switch.
   Future<void> _applyAdScript(_Tab t) async {
     final on = AdBlocker.instance.enabled;
-    if (on && t.adScript == null) {
-      t.adScript = await t.web.addScriptToExecuteOnDocumentCreated(adBlockPageScript);
-    } else if (!on && t.adScript != null) {
-      await t.web.removeScriptToExecuteOnDocumentCreated(t.adScript!);
-      t.adScript = null;
-    }
+    if (on == t.adScript) return;
+    t.adScript = on;
+    await t.web.setPageScript(on ? adBlockPageScript : null);
   }
 
   bool _adsWere = true;
@@ -220,6 +251,7 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
     setState(() => current = i);
     _syncHidden();
     final t = tabs[i];
+    _wake(t);
     _address.text = t.blank ? '' : t.url;
     _save();
   }
@@ -244,6 +276,7 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
     for (final t in tabs) {
       t.dispose();
     }
+    if (_open == this) _open = null;
     _address.dispose();
     _addressFocus.dispose();
     super.dispose();
@@ -256,11 +289,12 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
     _addressFocus.unfocus();
     if (target.toLowerCase().startsWith('magnet:')) return _toDownloads(target);
     _address.text = target == 'about:blank' ? '' : target;
-    await t.web.loadUrl(target);
+    t.waiting = null;
+    await t.web.load(target);
   }
 
   /// The page clicked a magnet link, started a download or opened a window.
-  Future<void> _intercepted(_Tab t, WebviewIntercept i) async {
+  Future<void> _intercepted(_Tab t, PageRequest i) async {
     switch (i.kind) {
       case 'magnet':
         return _toDownloads(i.url);
@@ -271,12 +305,12 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
           return;
         }
         if (!AdBlocker.instance.enabled) return _newTab(url: i.url);
-        if (i.mimeType == 'user') {
+        if (i.clicked) {
           // A click opened it. Yours if it goes to the link you clicked; pop-unders
           // open their ad when you click anywhere on the page.
           Object? last;
           try {
-            last = await t.web.executeScript('[window.__inkLink || "", Date.now() - (window.__inkClickAt || 0)]');
+            last = await t.web.run('[window.__inkLink || "", Date.now() - (window.__inkClickAt || 0)]');
           } catch (_) {}
           if (openedByYourClick(i.url, last)) return _newTab(url: i.url);
         }
@@ -341,8 +375,8 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
         const SingleActivator(LogicalKeyboardKey.tab, control: true): () => _select((current + 1) % tabs.length),
         const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true): () => _select((current - 1 + tabs.length) % tabs.length),
         const SingleActivator(LogicalKeyboardKey.f5): () => t?.web.reload(),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => t?.web.goBack(),
-        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => t?.web.goForward(),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => t?.web.back(),
+        const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => t?.web.forward(),
       },
       child: ListenableBuilder(
         listenable: Listenable.merge([App.settings, AdBlocker.instance]),
@@ -376,8 +410,10 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
                 ),
                 const SizedBox(height: 8),
                 Row(children: [
-                  InkIconButton(icon: Icons.arrow_back_rounded, tooltip: 'Back (Alt+←)', onPressed: t?.canBack == true ? () => t!.web.goBack() : null),
-                  InkIconButton(icon: Icons.arrow_forward_rounded, tooltip: 'Forward (Alt+→)', onPressed: t?.canForward == true ? () => t!.web.goForward() : null),
+                  InkIconButton(icon: Icons.arrow_back_rounded, tooltip: 'Back (Alt+←)', onPressed: t?.canBack == true ? () => t!.web.back() : null),
+                  // A phone keeps the room for the address until there is somewhere to go.
+                  if (!isCompact(context) || t?.canForward == true)
+                    InkIconButton(icon: Icons.arrow_forward_rounded, tooltip: 'Forward (Alt+→)', onPressed: t?.canForward == true ? () => t!.web.forward() : null),
                   InkIconButton(
                     icon: t?.loading == true ? Icons.close_rounded : Icons.refresh_rounded,
                     tooltip: t?.loading == true ? 'Stop' : 'Reload (F5)',
@@ -429,7 +465,7 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
                       separatorBuilder: (_, _) => const SizedBox(width: 6),
                       itemBuilder: (context, i) => _BookmarkChip(
                         label: bookmarkLabel(marks[i].title, marks[i].url),
-                        tooltip: '${marks[i].url}\nCtrl+click: new tab · Right-click: remove',
+                        tooltip: onAndroid ? '' : '${marks[i].url}\nCtrl+click: new tab · Right-click: remove',
                         onTap: () => HardwareKeyboard.instance.isControlPressed ? _openInNewTab(marks[i].url) : go(marks[i].url),
                         onRemove: () => _removeBookmark(i),
                       ),
@@ -446,14 +482,14 @@ class _WebBrowserScreenState extends State<WebBrowserScreen> {
                       child: Notice(
                         icon: Icons.public_off_rounded,
                         title: 'The browser couldn’t start',
-                        body: 'It needs Microsoft Edge WebView2, which comes with Windows 10 and 11. If it’s missing, install the WebView2 Runtime from Microsoft and restart Ink.\n\n${error ?? t?.error}',
+                        body: onAndroid ? 'It uses Android System WebView. Check that it’s switched on and up to date in the Play Store.\n\n${error ?? t?.error}' : 'It needs Microsoft Edge WebView2, which comes with Windows 10 and 11. If it’s missing, install the WebView2 Runtime from Microsoft and restart Ink.\n\n${error ?? t?.error}',
                       ),
                     )
                   : t == null || !t.ready
                       ? const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)))
                       : Stack(children: [
                           // Only the open tab is drawn; the others keep running behind it.
-                          Positioned.fill(child: KeyedSubtree(key: ObjectKey(t), child: Webview(t.web))),
+                          Positioned.fill(child: KeyedSubtree(key: ObjectKey(t), child: t.web.view())),
                           if (t.blank) Positioned.fill(child: _StartPage(onGo: go)),
                         ]),
             ),

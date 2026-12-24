@@ -3,13 +3,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../platform/android_native.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../games/scan.dart' show pickGameExe;
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
+import '../platform/platform.dart';
 import 'local_download_engine.dart';
 import 'site_rules.dart';
+
+/// Shows a download: its folder on a computer, the file itself on a phone.
+Future<void> openDownloadPath(String path) async {
+  if (onAndroid) {
+    await AndroidNative.open(path);
+  } else {
+    await launchUrl(Uri.file(path));
+  }
+}
 
 /// Dialogs sit outside the shell's key handling; browsers and some platforms don't
 /// map these keys by default.
@@ -194,8 +205,13 @@ class DownloadRow extends StatelessWidget {
       if (i.status == DownloadStatus.paused)
         InkIconButton(icon: Icons.play_arrow_rounded, tooltip: 'Resume', size: 32, onPressed: () => _guard(context, () => e.resume(i.gid))),
       if (i.finished && i.mainPath != null) ...[
-        InkIconButton(icon: Icons.folder_open_rounded, tooltip: 'Show in folder', size: 32, onPressed: () => launchUrl(Uri.file(i.dir ?? i.mainPath!))),
-        if (gamesLike(i)) InkIconButton(icon: Icons.sports_esports_rounded, tooltip: 'Add to Games', size: 32, onPressed: () => _addToGames(context)),
+        InkIconButton(
+          icon: onAndroid ? Icons.open_in_new_rounded : Icons.folder_open_rounded,
+          tooltip: onAndroid ? 'Open' : 'Show in folder',
+          size: 32,
+          onPressed: () => openDownloadPath(onAndroid ? i.mainPath! : (i.dir ?? i.mainPath!)),
+        ),
+        if (!onAndroid && gamesLike(i)) InkIconButton(icon: Icons.sports_esports_rounded, tooltip: 'Add to Games', size: 32, onPressed: () => _addToGames(context)),
       ],
       InkIconButton(
         icon: i.running || i.status == DownloadStatus.paused ? Icons.close_rounded : Icons.playlist_remove_rounded,
@@ -333,7 +349,7 @@ class _AddDownloadDialogState extends State<_AddDownloadDialog> {
   }
 
   Future<void> _torrentFile() async {
-    final f = await openFile(acceptedTypeGroups: const [XTypeGroup(label: 'Torrent files', extensions: ['torrent'])]);
+    final f = await openFile(acceptedTypeGroups: pickTypes('Torrent files', const ['torrent']) ?? const []);
     if (f == null) return;
     try {
       await App.downloads.addTorrent(await f.readAsBytes(), App.downloadDir);
@@ -369,7 +385,7 @@ class _AddDownloadDialogState extends State<_AddDownloadDialog> {
               const SizedBox(height: 10),
               if (!magnet) ...[
                 InkButton(
-                  label: showHeaders ? 'Hide request headers' : 'Request headers (Referer, User-Agent)…',
+                  label: showHeaders ? 'Hide request headers' : 'Request headers…',
                   icon: showHeaders ? Icons.expand_less_rounded : Icons.tune_rounded,
                   dense: true,
                   style: InkButtonStyle.ghost,

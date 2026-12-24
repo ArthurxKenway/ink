@@ -4,12 +4,14 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../platform/android_native.dart';
 import 'game.dart';
 
 /// Finding and starting games works on Windows and Linux.
-bool get gamesSupported => Platform.isWindows || Platform.isLinux;
+bool get gamesSupported => onAndroid || Platform.isWindows || Platform.isLinux;
 
 String get _home => Platform.environment['HOME'] ?? '';
 
@@ -45,10 +47,20 @@ Future<String?> steamRoot() async {
   return null;
 }
 
+/// The games installed on this phone: apps their makers marked as games.
+Future<List<Game>> _scanAndroid() async {
+  final icons = Directory(p.join((await getApplicationSupportDirectory()).path, 'data', 'game-icons'));
+  final l = await AndroidNative.call<List<Object?>>('games', icons.path) ?? const [];
+  return [
+    for (final g in l.whereType<Map>())
+      Game(id: 'android:${g['id']}', source: GameSource.android, name: '${g['name']}', cover: g['icon'] as String?),
+  ];
+}
+
 /// Every game installed through Steam, Epic or GOG.
 Future<List<Game>> scanInstalled() async {
   final out = <Game>[];
-  for (final f in Platform.isLinux ? [_scanSteam, _scanHeroic] : [_scanSteam, _scanEpic, _scanGog]) {
+  for (final f in onAndroid ? [_scanAndroid] : Platform.isLinux ? [_scanSteam, _scanHeroic] : [_scanSteam, _scanEpic, _scanGog]) {
     try {
       out.addAll(await f());
     } catch (_) {}
@@ -269,6 +281,10 @@ Future<Game?> pickGameExe({String? initialDirectory}) async {
 
 /// Starts a game: through its store when it has one, otherwise its program directly.
 Future<void> launchGame(Game g) async {
+  if (onAndroid) {
+    if (g.source == GameSource.android && await AndroidNative.call<bool>('launch', g.id.substring('android:'.length)) == true) return;
+    throw StateError(g.source == GameSource.android ? 'That game isn’t installed any more.' : 'That game is on your PC. Ink can only start games installed on this phone.');
+  }
   if (g.launchUri != null) {
     final ok = await launchUrl(Uri.parse(g.launchUri!));
     if (ok) return;
@@ -324,6 +340,10 @@ Future<Map<int, (int, DateTime?)>> steamPlaytime() async {
 }
 
 Future<void> openFolder(String path) async {
+  if (onAndroid) {
+    await AndroidNative.open(path);
+    return;
+  }
   if (!Directory(path).existsSync()) return;
   await Process.run(Platform.isWindows ? 'explorer.exe' : 'xdg-open', [path]);
 }

@@ -165,6 +165,8 @@ class _TableHeader extends StatelessWidget {
   final bool album, added, count;
   @override
   Widget build(BuildContext context) {
+    // Phones show only the title and length: nothing to head.
+    if (isCompact(context)) return const SizedBox.shrink();
     final p = context.ink;
     final s = InkType.caption(p.inkMuted);
     return Container(

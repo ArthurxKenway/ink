@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../addons/engine/engine_process_io.dart' if (dart.library.js_interop) '../addons/engine/engine_process_web.dart';
 import '../core/models.dart';
+import '../platform/android_native.dart';
 import '../platform/contracts.dart';
 import 'site_rules.dart';
 
@@ -195,6 +196,7 @@ class LocalDownloadEngine extends ChangeNotifier {
         // aria2 quits by itself if Ink ever goes away without stopping it.
         if (selfPid > 0) '--stop-with-process=$selfPid',
         '--quiet=true',
+        ...aria2PlatformArgs,
       ], cwd: data);
       _proc = proc;
       var exited = false;
@@ -268,12 +270,20 @@ class LocalDownloadEngine extends ChangeNotifier {
     return j is Map ? j['result'] : null;
   }
 
+  /// Android 10 and older ask before an app may save to the Download folder.
+  static Future<void> _mayWrite() async {
+    if (onAndroid && !await AndroidNative.allow('downloads')) {
+      throw InkException('Ink isn’t allowed to save files.', hint: 'Allow Storage for Ink in Android’s settings.');
+    }
+  }
+
   /// Starts a download from a web address or a magnet link. Returns its id.
   ///
   /// [referer] and [userAgent] are sent with the request; when left out, the
   /// matching site rule from [rules] is used.
   /// [headers] are sent as they are (`Cookie: …`, say).
   Future<String> addDownload(String uri, String saveDir, {String? referer, String? userAgent, List<String> headers = const []}) async {
+    await _mayWrite();
     final u = uri.trim();
     final ok = u.startsWith('magnet:?') || RegExp(r'^(https?|ftp|sftp)://', caseSensitive: false).hasMatch(u);
     if (!ok) throw InkException('That isn’t a link Ink can download.', hint: 'Paste a web address (https://…) or a magnet link.');
@@ -296,6 +306,7 @@ class LocalDownloadEngine extends ChangeNotifier {
 
   /// Starts a download from the contents of a .torrent file.
   Future<String> addTorrent(Uint8List torrent, String saveDir) async {
+    await _mayWrite();
     final gid = await call('aria2.addTorrent', [
       base64Encode(torrent),
       <String>[],

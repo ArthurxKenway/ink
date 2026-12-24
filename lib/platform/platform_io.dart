@@ -4,10 +4,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_js/flutter_js.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'android_native.dart';
 import 'contracts.dart';
 
 /// Windows, macOS or Linux (not Android or iOS).
@@ -69,6 +71,7 @@ class _FileKv implements KvBackend {
 
 Future<String?> saveTextFile(String suggestedName, String content,
     {List<String> extensions = const ['json'], String label = 'Ink backup'}) async {
+  if (onAndroid) return await AndroidNative.save(suggestedName, utf8.encode(content)) ? suggestedName : null;
   final loc = await getSaveLocation(
       suggestedName: suggestedName, acceptedTypeGroups: [XTypeGroup(label: label, extensions: extensions)]);
   if (loc == null) return null;
@@ -78,11 +81,26 @@ Future<String?> saveTextFile(String suggestedName, String content,
   return path;
 }
 
+/// Android knows few file types by their ending (not .torrent, .m3u or .xml.gz), and
+/// would grey the others out, so its file picker shows everything.
+List<XTypeGroup>? pickTypes(String label, List<String> extensions) => onAndroid ? null : [XTypeGroup(label: label, extensions: extensions)];
+
+/// Whether a saved file can be shown in its folder. Android's file picker doesn't say where it went.
+bool get canRevealFiles => !onAndroid;
+
+/// Writes [bytes] to [path], replacing what was there (even if it was read-only).
+Future<void> writeFileBytes(String path, Uint8List bytes) async {
+  final f = File(path);
+  await f.parent.create(recursive: true);
+  if (await f.exists()) await f.delete();
+  await f.writeAsBytes(bytes, flush: true);
+}
+
 Uint8List gunzip(Uint8List b) => Uint8List.fromList(gzip.decode(b));
 
 /// Reads a text file the user picks. Gzipped files (MyAnimeList's .xml.gz) are unpacked.
 Future<String?> openTextFile({List<String> extensions = const ['json'], String label = 'Ink backup'}) async {
-  final f = await openFile(acceptedTypeGroups: [XTypeGroup(label: label, extensions: extensions)]);
+  final f = await openFile(acceptedTypeGroups: pickTypes(label, extensions) ?? const []);
   if (f == null) return null;
   var bytes = await f.readAsBytes();
   if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) bytes = Uint8List.fromList(gzip.decode(bytes));
@@ -106,6 +124,10 @@ Future<String?> pickImageFile({String folder = 'art'}) async {
 }
 
 Future<void> revealFile(String path) async {
+  if (onAndroid) {
+    await AndroidNative.open(path);
+    return;
+  }
   if (Platform.isWindows) {
     await Process.run('explorer.exe', ['/select,', path]);
   } else if (Platform.isMacOS) {
@@ -375,14 +397,38 @@ class _QuickJsEngine extends JsEngine {
 
 // ------------------------------------------------------------------ Aniyomi bridge
 
-BridgeLauncher createBridgeLauncher() => _IoBridgeLauncher();
+BridgeLauncher createBridgeLauncher() => onAndroid ? _AndroidBridgeLauncher() : _IoBridgeLauncher();
+
+/// On Android ink-bridge is part of the app: no Java to find, no process to start.
+class _AndroidBridgeLauncher implements BridgeLauncher {
+  @override
+  bool get supported => true;
+  @override
+  Stream<String> get logs => AndroidNative.bridgeLog;
+  @override
+  Future<String?> findJava() async => '';
+  @override
+  Future<String?> defaultJar() async => '';
+
+  @override
+  Future<Uri> start({required String javaPath, required String jarPath, required String dataDir, required String token, String? dns, bool splitTls = false}) async {
+    try {
+      final url = await AndroidNative.call<String>('bridgeStart', {'data': dataDir, 'token': token, 'dns': dns == 'system' ? null : dns, 'split': splitTls});
+      return Uri.parse(url!);
+    } on PlatformException catch (e) {
+      throw StateError(e.message ?? e.code);
+    }
+  }
+
+  @override
+  Future<void> stop() async => AndroidNative.call<void>('bridgeStop');
+}
 
 class _IoBridgeLauncher implements BridgeLauncher {
   Process? _proc;
   final _logs = StreamController<String>.broadcast();
 
   @override
-  // ink-bridge runs as a Java process, which phones can't start.
   bool get supported => isDesktop;
 
   @override

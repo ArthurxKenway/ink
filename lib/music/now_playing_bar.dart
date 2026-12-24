@@ -35,7 +35,7 @@ class NowPlayingBar extends StatelessWidget {
             border: Border(top: BorderSide(color: p.hairline)),
           ),
           child: Row(children: [
-            Expanded(flex: compact ? 5 : 3, child: _Song(t: t, onOpen: onOpenMusic)),
+            Expanded(flex: compact ? 5 : 3, child: _Song(t: t, compact: compact, onOpen: compact ? () => FullScreenPlayer.open(context) : onOpenMusic)),
             if (compact) ...[
               _Controls(m: m, compact: true),
             ] else ...[
@@ -50,7 +50,8 @@ class NowPlayingBar extends StatelessWidget {
 }
 
 class _Song extends StatelessWidget {
-  const _Song({required this.t, this.onOpen});
+  const _Song({required this.t, this.onOpen, this.compact = false});
+  final bool compact;
   final Track t;
   final VoidCallback? onOpen;
   @override
@@ -63,12 +64,13 @@ class _Song extends StatelessWidget {
         message: 'Full screen · N',
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
-          child: GestureDetector(onTap: () => FullScreenPlayer.open(context), child: MusicArt(url: t.art, size: 54, radius: 4)),
+          child: GestureDetector(onTap: () => FullScreenPlayer.open(context), child: MusicArt(url: t.art, size: compact ? 44 : 54, radius: 4)),
         ),
       ),
       const SizedBox(width: Gap.md),
       Flexible(
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: onOpen,
           child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(t.title, style: InkType.label(p.ink).copyWith(fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -83,7 +85,7 @@ class _Song extends StatelessWidget {
         ),
       ),
       const SizedBox(width: Gap.sm),
-      InkIconButton(
+      if (!compact) InkIconButton(
         icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         tooltip: liked ? 'Remove from Liked Songs' : 'Save to Liked Songs',
         color: liked ? p.seal : null,
@@ -112,7 +114,7 @@ class _Controls extends StatelessWidget {
           size: 32,
           onPressed: m.cycleShuffle,
         ),
-      InkIconButton(icon: Icons.skip_previous_rounded, tooltip: 'Previous', size: 34, onPressed: m.previous),
+      if (!compact) InkIconButton(icon: Icons.skip_previous_rounded, tooltip: 'Previous', size: 34, onPressed: m.previous),
       const SizedBox(width: 6),
       _PlayPause(m: m),
       const SizedBox(width: 6),

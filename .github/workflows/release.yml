@@ -1,7 +1,7 @@
 # Publishes Ink for Windows whenever the version in pubspec.yaml changes.
 #
 # Bump `version:` in pubspec.yaml (say 1.0.0+1 -> 1.0.1+2), push, and this builds
-# the app for Windows (installer) and Linux (tar.gz), then publishes release v1.0.1.
+# the app for Windows (installer), Linux (tar.gz) and Android (APK), then publishes release v1.0.1.
 # Every installed copy of Ink checks the latest release every few hours,
 # downloads the installer, checks its SHA-256 and installs it when Ink closes.
 #
@@ -167,8 +167,79 @@ jobs:
             out/*.tar.gz.sha256
           if-no-files-found: error
 
+  # One APK for 64-bit phones. Needs the signing secrets from docs/android-release.md;
+  # without them the release goes out with no APK.
+  android:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: No signing key
+        if: env.KEYSTORE == ''
+        run: echo "::warning::No APK in this release. Add the ANDROID_KEYSTORE_* secrets (docs/android-release.md)."
+
+      - uses: actions/setup-java@v5
+        if: env.KEYSTORE != ''
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Flutter
+        if: env.KEYSTORE != ''
+        run: |
+          git clone --depth 1 --branch 3.47.8 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" config --no-analytics
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+
+      - name: Get the torrent and download engines
+        if: env.KEYSTORE != ''
+        run: bash tools/fetch_android_engines.sh
+
+      - name: Build the APK
+        if: env.KEYSTORE != ''
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/ink.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/ink.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
+          # The number after + in pubspec.yaml: it has to go up with every release.
+          number=$(sed -n 's/^version:[^+]*+\([0-9]*\).*/\1/p' pubspec.yaml)
+          flutter build apk --release --target-platform android-arm64 \
+            --build-name="$VERSION" --build-number="$number" \
+            --dart-define=INK_VERSION="$VERSION" \
+            --dart-define=INK_UPDATE_REPO="$GITHUB_REPOSITORY"
+          rm -f android/key.properties "$RUNNER_TEMP/ink.jks"
+          mkdir -p out
+          name="Ink-$VERSION-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "out/$name"
+          (cd out && sha256sum "$name" > "$name.sha256")
+
+      - name: Build the Cloudstream add-on
+        if: env.KEYSTORE != ''
+        run: |
+          chmod +x bridge/gradlew
+          (cd bridge && ./gradlew shadowJar --no-daemon)
+          (cd bridge/addons/cloudstream && ../../gradlew shadowJar --no-daemon)
+          bash tools/build_android_cloudstream_addon.sh out/ink-cloudstream-android.jar
+
+      - uses: actions/upload-artifact@v4
+        if: env.KEYSTORE != ''
+        with:
+          name: android
+          path: out/*
+          if-no-files-found: error
+
   publish:
-    needs: [version, windows, linux]
+    needs: [version, windows, linux, android]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -185,6 +256,9 @@ jobs:
           # Copies with fixed names, so .../releases/latest/download/<name> always works.
           cp dist/InkSetup-*.exe dist/Ink-windows-x64-setup.exe
           cp dist/Ink-*-linux-x64.tar.gz dist/Ink-linux-x64.tar.gz
+          if ls dist/Ink-*-android-arm64.apk >/dev/null 2>&1; then
+            cp dist/Ink-*-android-arm64.apk dist/Ink-android-arm64.apk
+          fi
           ls -l dist
           gh release create "v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" --title "Ink $VERSION" --generate-notes --target "$GITHUB_SHA"

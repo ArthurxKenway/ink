@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/services.dart';
 import 'downloads/link_handler.dart';
 import 'music/mini_player.dart';
+import 'platform/android_background.dart';
+import 'platform/android_native.dart';
 import 'platform/form_factor.dart';
 import 'theme/ink_theme.dart';
 import 'screens/onboarding_screen.dart';
+import 'ui/phone_full_screen.dart';
 import 'ui/setup_banner.dart';
 import 'ui/shell.dart';
 
@@ -18,6 +22,18 @@ Future<void> main(List<String> args) async {
     ..maximumSize = 2000
     ..maximumSizeBytes = 300 << 20;
   // A link opened from the browser while Ink is open goes to that Ink.
+  await AndroidNative.init();
+  if (onAndroid) {
+    // Ink draws behind the status and navigation bars, which are light on its dark pages.
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+      statusBarColor: Color(0x00000000),
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: Color(0x00000000),
+      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarContrastEnforced: false,
+    ));
+  }
   await handOffIfRunning(args);
   MediaKit.ensureInitialized();
   if (hasWindowChrome) {
@@ -39,6 +55,7 @@ Future<void> main(List<String> args) async {
   }
   await App.init();
   startLinkInbox();
+  if (onAndroid) AndroidBackground(App.music, App.downloads);
   runApp(const InkApp());
 }
 
@@ -52,6 +69,7 @@ class _InkAppState extends State<InkApp> with WindowListener {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => keepPhoneUpright());
     if (hasWindowChrome) {
       windowManager.addListener(this);
       windowManager.setPreventClose(true);

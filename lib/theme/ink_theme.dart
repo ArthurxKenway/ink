@@ -300,6 +300,7 @@ ThemeData buildInkTheme(InkLook look, {InkPalette? palette}) {
     dialogTheme: DialogThemeData(
       backgroundColor: p.surface,
       surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       shape: plate,
       titleTextStyle: InkType.heading(p.ink),
       contentTextStyle: InkType.body(p.inkMuted),

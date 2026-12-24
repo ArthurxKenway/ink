@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../platform/android_native.dart';
 import 'incoming_link.dart';
 
 bool get linkHandlerSupported => Platform.isWindows || Platform.isLinux;
@@ -78,6 +79,17 @@ Future<bool> _isInk() async {
 
 /// Picks up links that later launches leave for this Ink.
 void startLinkInbox() {
+  if (onAndroid) {
+    // Android hands links to the app itself: the ones it was opened with, then later ones.
+    void take(String l) {
+      final link = l.startsWith(torrentFileLink) ? l : parseIncomingLink(l);
+      if (link != null) _emit(link);
+    }
+
+    AndroidNative.links.listen(take);
+    unawaited(AndroidNative.firstLinks().then((l) => l.forEach(take)));
+    return;
+  }
   if (!linkHandlerSupported || _lock == null) return;
   unawaited(() async {
     final inbox = await _inbox();

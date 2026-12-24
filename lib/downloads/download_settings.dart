@@ -1,8 +1,8 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/services.dart';
+import '../platform/android_native.dart';
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
 import 'downloads_drawer.dart';
@@ -52,9 +52,10 @@ class DownloadSettings extends StatelessWidget {
           Row(children: [
             Expanded(child: Text(App.downloadDir, maxLines: 2, overflow: TextOverflow.ellipsis, style: InkType.numeric(p.inkMuted, size: 12))),
             const SizedBox(width: Gap.sm),
-            InkButton(label: 'Open', dense: true, style: InkButtonStyle.ghost, onPressed: () => launchUrl(Uri.file(App.downloadDir))),
-            const SizedBox(width: 4),
-            InkButton(
+            InkButton(label: 'Open', dense: true, style: InkButtonStyle.ghost, onPressed: () => openDownloadPath(App.downloadDir)),
+            // Android only lets apps save to Download (and their own folders).
+            if (!onAndroid) const SizedBox(width: 4),
+            if (!onAndroid) InkButton(
               label: 'Change…',
               dense: true,
               onPressed: () async {

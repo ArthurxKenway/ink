@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../platform/android_native.dart';
 import 'app_update_host.dart';
 import 'store.dart';
 
@@ -62,19 +63,20 @@ class ReleaseInfo {
 }
 
 final _installerName = RegExp(r'^InkSetup-[\w.\-]+\.exe$', caseSensitive: false);
+final _apkName = RegExp(r'^Ink-[\w.\-]+-android-arm64\.apk$', caseSensitive: false);
 
 /// HTTPS only; plain HTTP just to this computer, for tests.
 bool _safe(String url) => url.startsWith('https://') || url.startsWith('http://127.0.0.1:');
 
 /// Reads one release from the GitHub API. Null for drafts, pre-releases and
-/// releases without a Windows installer.
-ReleaseInfo? parseRelease(Object? json) {
+/// releases without a Windows installer (or, for [android], an APK).
+ReleaseInfo? parseRelease(Object? json, {bool android = false}) {
   if (json is! Map) return null;
   if (json['draft'] == true || json['prerelease'] == true) return null;
   final tag = json['tag_name'];
   if (tag is! String || tag.isEmpty) return null;
   final assets = (json['assets'] as List? ?? const []).whereType<Map>().toList();
-  final exe = assets.where((a) => _installerName.hasMatch('${a['name']}')).firstOrNull;
+  final exe = assets.where((a) => (android ? _apkName : _installerName).hasMatch('${a['name']}')).firstOrNull;
   if (exe == null) return null;
   final url = exe['browser_download_url'];
   if (url is! String || !_safe(url)) return null;
@@ -159,14 +161,15 @@ class AppUpdater extends ChangeNotifier {
     try {
       final text = await host.getText(Uri.parse('$api/repos/$repo/releases/latest'));
       lastChecked = DateTime.now();
-      final r = parseRelease(jsonDecode(text));
+      final r = parseRelease(jsonDecode(text), android: onAndroid);
       if (r == null || compareVersions(r.version, currentVersion) <= 0) {
         state = UpdateState.upToDate;
         notifyListeners();
         return;
       }
       release = r;
-      if (!settings.autoUpdate) {
+      // Phones wait for you too: it's a big download, and you may be on mobile data.
+      if (!settings.autoUpdate || onAndroid) {
         // Found, but downloading waits for the button.
         state = UpdateState.idle;
         notifyListeners();
@@ -218,10 +221,18 @@ class AppUpdater extends ChangeNotifier {
     try {
       await host.runInstaller(f, dir, silent: false, relaunch: true);
     } catch (e) {
-      state = UpdateState.failed;
+      // On Android the update is still here: you may only have to allow it.
+      state = onAndroid ? UpdateState.ready : UpdateState.failed;
       error = _plain(e);
       notifyListeners();
       return false;
+    }
+    if (onAndroid) {
+      // Android's installer asks you, then closes Ink itself.
+      state = UpdateState.ready;
+      error = null;
+      notifyListeners();
+      return true;
     }
     await close();
     return true;

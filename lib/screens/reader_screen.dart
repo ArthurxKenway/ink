@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../ui/phone_full_screen.dart';
+import '../platform/form_factor.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../core/store.dart';
@@ -82,8 +84,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
       }
     } catch (_) {}
     // Warm the next chapter.
-    if (i + 1 < widget.units.length) unawaited(_doc(i + 1).then((_) {}, onError: (_) => _cache.remove(i + 1)));
-    _focus.requestFocus();
+    if (i + 1 < widget.units.length) {
+      unawaited(_doc(i + 1).then((_) {}, onError: (_) {
+        _cache.remove(i + 1);
+      }));
+    }
+    if (mounted) _focus.requestFocus();
   }
 
   void _onScroll() {
@@ -147,7 +153,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
             child: Focus(
               focusNode: _focus,
               autofocus: true,
-              child: Scaffold(
+              child: PhoneFullScreen(background: bg, child: Scaffold(
                 backgroundColor: bg,
                 body: MouseRegion(
                   onHover: (e) {
@@ -171,7 +177,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     ],
                   ),
                 ),
-              ),
+              )),
             ),
           ),
         );
@@ -202,8 +208,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ],
             ),
           ),
-          Text('${index + 1} / ${widget.units.length}', style: InkType.numeric(muted)),
-          const SizedBox(width: 14),
+          if (!isCompact(context)) Text('${index + 1} / ${widget.units.length}', style: InkType.numeric(muted)),
+          if (!isCompact(context)) const SizedBox(width: 14),
           InkIconButton(icon: Icons.chevron_left_rounded, tooltip: 'Previous chapter (←)', color: fg, onPressed: index > 0 ? () => _go(-1) : null),
           InkIconButton(icon: Icons.chevron_right_rounded, tooltip: 'Next chapter (→)', color: fg, onPressed: index + 1 < widget.units.length ? () => _go(1) : null),
           const SizedBox(width: 6),

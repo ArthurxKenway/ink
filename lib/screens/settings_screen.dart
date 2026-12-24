@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:file_selector/file_selector.dart' show openFile;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../platform/android_native.dart';
 import '../addons/addon_manager.dart';
 import '../browser/ad_block_settings.dart';
 import '../browser/web_browser_screen.dart' show webBrowserSupported;
@@ -57,7 +59,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           _Section(
             title: 'Anime extensions',
-            description: 'Aniyomi extensions are Android packages. Ink runs them in ink-bridge, a small Java process it starts and stops for you.',
+            description: onAndroid ? 'Aniyomi extensions run right inside Ink, in the part called ink-bridge.' : 'Aniyomi extensions are Android packages. Ink runs them in ink-bridge, a small Java process it starts and stops for you.',
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               _Bridge(),
               SizedBox(height: Gap.xl),
@@ -127,7 +129,7 @@ class _Section extends StatelessWidget {
     if (narrow) {
       return Padding(
         padding: EdgeInsets.fromLTRB(Gap.page, Gap.xl, Gap.page, Gap.lg),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [SizedBox(width: 320, child: head), const SizedBox(height: Gap.md), child]),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [head, const SizedBox(height: Gap.md), child]),
       );
     }
     return Padding(
@@ -161,19 +163,20 @@ class _Field extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
+    final c = child;
+    // On a phone, anything wider than a switch or a word goes under its label.
+    final stacked = MediaQuery.sizeOf(context).width < 600 && !(c is InkSwitch || c is Text || (c is InkButton && c.icon == null));
+    final text = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: InkType.label(p.ink)),
+      if (help != null) ...[const SizedBox(height: 2), Text(help!, style: InkType.caption(p.inkFaint))],
+    ]);
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.hairline))),
-      child: Row(children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: InkType.label(p.ink)),
-            if (help != null) ...[const SizedBox(height: 2), Text(help!, style: InkType.caption(p.inkFaint))],
-          ]),
-        ),
-        const SizedBox(width: Gap.lg),
-        child,
-      ]),
+      child: stacked
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [text, const SizedBox(height: 10), child])
+          : Row(children: [Expanded(child: text), const SizedBox(width: Gap.lg), child]),
     );
   }
 }
@@ -293,7 +296,7 @@ class _DataState extends State<_Data> {
     final name = 'ink-backup-${Backups.stamp(DateTime.now())}.json';
     try {
       final path = await saveTextFile(name, App.backups.encode());
-      if (path != null && mounted) toast(context, 'Backup saved', action: 'Show', onAction: () => revealFile(path));
+      if (path != null && mounted) toast(context, 'Backup saved', action: canRevealFiles ? 'Show' : null, onAction: () => revealFile(path));
     } catch (e) {
       if (mounted) toast(context, 'Couldn’t save the backup: $e');
     }
@@ -409,7 +412,7 @@ class _DataState extends State<_Data> {
       final missing = items.where((i) => i.tracking.malId == null).length;
       if (last != null && mounted) {
         toast(context, missing == 0 ? 'List exported' : 'List exported. $missing title${missing == 1 ? '' : 's'} had no MyAnimeList match and will be skipped by MAL.',
-            action: 'Show', onAction: () => revealFile(last!));
+            action: canRevealFiles ? 'Show' : null, onAction: () => revealFile(last!));
       }
     } catch (e) {
       if (mounted) toast(context, 'Couldn’t export: $e');
@@ -438,7 +441,7 @@ class _DataState extends State<_Data> {
             if (context.mounted) toast(context, 'Backup saved');
           }),
           InkButton(label: 'Restore…', style: InkButtonStyle.ghost, onPressed: _restoreAuto),
-          if (App.backups.folder != null)
+          if (App.backups.folder != null && canRevealFiles)
             InkButton(label: 'Show folder', style: InkButtonStyle.ghost, onPressed: () async {
               final l = await App.backups.list();
               final f = App.backups.folder!;
@@ -446,7 +449,7 @@ class _DataState extends State<_Data> {
             }),
         ]),
       ),
-      if (isDesktop) _Field(
+      if (isDesktop || onAndroid) _Field(
         label: 'Back up',
         help: 'Saves your list, progress, scores and repository list as a .json file you can keep anywhere.',
         child: InkButton(label: 'Save backup…', icon: Icons.download_rounded, onPressed: _export),
@@ -466,7 +469,7 @@ class _DataState extends State<_Data> {
         help: 'Open the file from myanimelist.net → Profile → Export (.xml or .xml.gz). Statuses, scores, episode counts and dates come in; titles not in Ink yet are added to your list.',
         child: InkButton(label: _malBusy == 'import' ? 'Importing…' : 'Open MAL export…', icon: Icons.upload_rounded, busy: _malBusy == 'import', onPressed: _malBusy != null ? null : _malImport),
       ),
-      if (isDesktop) _Field(
+      if (isDesktop || onAndroid) _Field(
         label: 'Export for MyAnimeList',
         help: 'Saves your list in MAL’s format, to import at myanimelist.net/import.php. Ink looks up MAL ids by title first (using the public Jikan API).',
         child: InkButton(
@@ -622,11 +625,12 @@ class _ReposState extends State<_Repos> {
           padding: const EdgeInsets.only(bottom: Gap.sm),
           child: Text(
             App.extensions.bridgeAddons != null && !App.extensions.bridgeAddons!.contains('cloudstream')
-                ? 'Cloudstream plugins need the separate ink-cloudstream add-on (GPL-3.0). Put ink-cloudstream.jar in the addons folder next to ink-bridge.jar, then restart the bridge.'
+                ? onAndroid ? 'Cloudstream plugins need the separate ink-cloudstream add-on (GPL-3.0). Download ink-cloudstream-android.jar from Ink’s releases page, then add it here.' : 'Cloudstream plugins need the separate ink-cloudstream add-on (GPL-3.0). Put ink-cloudstream.jar in the addons folder next to ink-bridge.jar, then restart the bridge.'
                 : 'Movies, series and anime from Cloudstream plugins, run by the ink-cloudstream add-on (GPL-3.0) of ink-bridge. Plugin settings screens and torrent links aren’t supported.',
             style: InkType.caption(p.inkFaint),
           ),
         ),
+      if (widget.cloudstream && onAndroid) const _CloudstreamAddon(),
       if (repos.isEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: Gap.sm),
@@ -777,6 +781,7 @@ class _BridgeState extends State<_Bridge> {
         ]),
       ),
       if (st != BridgeState.unsupported) ...[
+        if (!onAndroid) ...[
         const SizedBox(height: Gap.lg),
         Text('Java executable', style: InkType.label(p.ink)),
         const SizedBox(height: 6),
@@ -785,9 +790,10 @@ class _BridgeState extends State<_Bridge> {
         Text('ink-bridge.jar', style: InkType.label(p.ink)),
         const SizedBox(height: 6),
         InkTextField(controller: _jar, mono: true, hint: _detectedJar ?? 'Path to ink-bridge.jar', onSubmitted: (_) => _savePaths()),
+        ],
         _Field(
           label: 'Start with Ink',
-          help: 'Off: it starts when an anime source needs it, and stops after 10 minutes unused.',
+          help: onAndroid ? 'Off: it starts when an anime or manga source needs it.' : 'Off: it starts when an anime source needs it, and stops after 10 minutes unused.',
           child: InkSwitch(value: App.settings.autoStartBridge, onChanged: (v) => App.settings.update((s) => s.autoStartBridge = v)),
         ),
         if (ext.bridgeLog.isNotEmpty) ...[
@@ -810,6 +816,45 @@ class _BridgeState extends State<_Bridge> {
         ],
       ],
     ]);
+  }
+}
+
+/// Android: adds the separate Cloudstream add-on from a file you downloaded.
+class _CloudstreamAddon extends StatefulWidget {
+  const _CloudstreamAddon();
+  @override
+  State<_CloudstreamAddon> createState() => _CloudstreamAddonState();
+}
+
+class _CloudstreamAddonState extends State<_CloudstreamAddon> {
+  bool _busy = false;
+
+  Future<void> _add() async {
+    final f = await openFile();
+    if (f == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await App.extensions.installBridgeAddon(await f.readAsBytes());
+      if (!mounted) return;
+      final ok = App.extensions.bridgeAddons?.contains('cloudstream') ?? false;
+      toast(context, ok ? 'Cloudstream add-on added' : 'That file isn’t the ink-cloudstream add-on for Android.');
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final have = App.extensions.bridgeAddons?.contains('cloudstream') ?? false;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Gap.md),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: InkButton(label: have ? 'Replace the add-on…' : 'Add from file…', dense: true, busy: _busy, onPressed: _add),
+      ),
+    );
   }
 }
 
@@ -845,8 +890,8 @@ class _Updates extends StatelessWidget {
             status = 'Downloading Ink ${r?.version} · ${(u.progress * 100).round()}%';
             action = const SizedBox.shrink();
           case UpdateState.ready:
-            status = 'Ink ${r?.version} is ready. It installs when you restart or close Ink.';
-            action = InkButton(label: 'Restart to update', style: InkButtonStyle.primary, onPressed: restartToUpdate);
+            status = onAndroid ? (u.error ?? 'Ink ${r?.version} is ready to install.') : 'Ink ${r?.version} is ready. It installs when you restart or close Ink.';
+            action = InkButton(label: onAndroid ? 'Install update' : 'Restart to update', style: InkButtonStyle.primary, onPressed: restartToUpdate);
           case UpdateState.installing:
             status = 'Installing…';
             action = const SizedBox.shrink();
@@ -863,7 +908,7 @@ class _Updates extends StatelessWidget {
         }
         return Column(children: [
           _Field(label: 'Ink ${u.currentVersion}', help: status, child: action),
-          _Field(
+          if (!onAndroid) _Field(
             label: 'Update automatically',
             help: 'Download new versions in the background and install them when Ink closes.',
             child: InkSwitch(value: App.settings.autoUpdate, onChanged: (v) => App.settings.update((s) => s.autoUpdate = v)),
@@ -891,7 +936,7 @@ class _About extends StatelessWidget {
       ),
       const SizedBox(height: Gap.md),
       Text(
-        'Ink is an independent desktop client. It isn’t affiliated with LNReader or Aniyomi; it reads their extension formats. Content comes from the sites those extensions talk to.',
+        'Ink is an independent app. It isn’t affiliated with LNReader or Aniyomi; it reads their extension formats. Content comes from the sites those extensions talk to.',
         style: InkType.caption(p.inkFaint).copyWith(height: 1.5),
       ),
     ]);

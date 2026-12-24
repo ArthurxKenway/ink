@@ -61,3 +61,6 @@ node_modules/
 .env.*
 *.pem
 *.pfx
+
+# Android builds of TorrServer and aria2 (tools/fetch_android_engines.sh gets them)
+/android/app/src/main/jniLibs/

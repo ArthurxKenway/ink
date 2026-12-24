@@ -220,7 +220,7 @@ class _Shortcut extends StatelessWidget {
             Expanded(child: Text(title, style: InkType.label(p.ink).copyWith(fontWeight: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis)),
             if (onPlay != null)
               AnimatedOpacity(
-                opacity: h ? 1 : 0,
+                opacity: h || touchUi ? 1 : 0,
                 duration: const Duration(milliseconds: 120),
                 child: Padding(padding: const EdgeInsets.only(right: Gap.sm), child: PlayCircle(onTap: onPlay, size: 38)),
               ),

@@ -280,7 +280,7 @@ class EngineStatus extends StatelessWidget {
       builder: (context, _) {
         final e = App.engine;
         final (Color dot, String status) = switch (e.state) {
-          EngineState.running => (const Color(0xFF3DDC84), e.external ? 'Active · using the TorrServer already running on this computer' : 'Active${e.version != null ? ' · ${e.version}' : ''}'),
+          EngineState.running => (const Color(0xFF3DDC84), e.external ? 'Active · using the TorrServer already running on this device' : 'Active${e.version != null ? ' · ${e.version}' : ''}'),
           EngineState.starting => (const Color(0xFFFFC145), 'Starting…'),
           EngineState.off => (p.inkFaint, 'Off'),
           EngineState.failed => (p.danger, e.error ?? 'Not running'),
@@ -323,7 +323,7 @@ class EngineStatus extends StatelessWidget {
             Text(
               e.state == EngineState.missing
                   ? 'Plays torrent results from your addons. Put a TorrServer build in the “engine” folder next to Ink and restart Ink to use it.'
-                  : 'Plays torrent results from your addons on this computer (127.0.0.1:${LocalStreamEngine.port}). It starts with Ink and stops when you close Ink.',
+                  : 'Plays torrent results from your addons on this device (127.0.0.1:${LocalStreamEngine.port}). It starts with Ink and stops when you close Ink.',
               style: InkType.caption(p.inkFaint).copyWith(height: 1.4),
             ),
           ]),

@@ -51,8 +51,14 @@ interface AddonHost {
     /** The User-Agent the bridge uses, if one was set with INK_BRIDGE_USER_AGENT. */
     val userAgent: String?
 
-    /** Converts the Dalvik dex files in [input] (an APK or any zip with classes*.dex) to a JVM jar. */
+    /**
+     * Makes the Dalvik dex files in [input] (an APK or any zip with classes*.dex) loadable with
+     * [openCode]: a JVM jar on the desktop, the same code in a read-only file on Android.
+     */
     fun dexToJar(input: File, output: File)
+
+    /** A class loader for a file [dexToJar] made, on top of [parent] (whose classes come first). */
+    fun openCode(code: File, parent: ClassLoader): ClassLoader
 
     fun log(message: String)
 }

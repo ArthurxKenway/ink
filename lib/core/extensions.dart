@@ -8,6 +8,7 @@ import '../anime/cloudstream.dart';
 import '../ln/ireader.dart';
 import '../ln/ln_plugins.dart';
 import '../ln/shosetsu.dart';
+import '../platform/android_native.dart';
 import '../platform/platform.dart';
 import '../sources/source.dart';
 import 'models.dart';
@@ -79,7 +80,7 @@ class Extensions extends ChangeNotifier {
     }
     final c = _conn;
     if (c == null) {
-      throw InkException(bridgeMessage ?? 'ink-bridge didn’t start.', hint: 'Check Java and ink-bridge.jar in Settings → Anime extensions.');
+      throw InkException(bridgeMessage ?? 'ink-bridge didn’t start.', hint: onAndroid ? 'See the log in Settings → Anime extensions.' : 'Check Java and ink-bridge.jar in Settings → Anime extensions.');
     }
     return c;
   }
@@ -99,15 +100,24 @@ class Extensions extends ChangeNotifier {
   void checkIdle() => _checkIdle();
 
   void _checkIdle() {
-    if (_conn == null || _inFlight > 0 || busy.isNotEmpty) return;
+    // On Android it's part of the app, so stopping it frees next to nothing.
+    if (onAndroid || _conn == null || _inFlight > 0 || busy.isNotEmpty) return;
     if (DateTime.now().difference(_lastUse) < idleStop) return;
     unawaited(stopBridge(message: 'Stopped while unused. It starts again when you open a source that needs it.'));
   }
 
   Future<({String? java, String? jar})> bridgePaths() async => (
-        java: _settings.javaPath ?? await _launcher.findJava(),
-        jar: _settings.bridgeJarPath ?? await _launcher.defaultJar(),
+        java: onAndroid ? '' : _settings.javaPath ?? await _launcher.findJava(),
+        jar: onAndroid ? '' : _settings.bridgeJarPath ?? await _launcher.defaultJar(),
       );
+
+  /// Puts an ink-bridge add-on (the separate Cloudstream one) where the bridge loads it from.
+  Future<void> installBridgeAddon(Uint8List jar) async {
+    await writeFileBytes('$_bridgeData${_sep}addons${_sep}ink-cloudstream.jar', jar);
+    await startBridge();
+  }
+
+  String get _bridgeData => '${_store.kv.location ?? '.'}${_sep}bridge';
 
   Future<void> startBridge({bool quiet = false}) async {
     if (!_launcher.supported) return;
@@ -130,8 +140,7 @@ class Extensions extends ChangeNotifier {
     });
     try {
       final token = BridgeClient.newToken();
-      final dataDir = '${_store.kv.location ?? '.'}${_sep}bridge';
-      final uri = await _launcher.start(javaPath: paths.java!, jarPath: paths.jar!, dataDir: dataDir, token: token, dns: _settings.dns, splitTls: _settings.splitTls);
+      final uri = await _launcher.start(javaPath: paths.java!, jarPath: paths.jar!, dataDir: _bridgeData, token: token, dns: _settings.dns, splitTls: _settings.splitTls);
       final h = await BridgeClient(_http, uri, token).health();
       _conn = (base: uri, token: token);
       _lastUse = DateTime.now();

@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../ui/phone_full_screen.dart';
+import '../platform/android_native.dart';
 import '../addons/local_stream_engine.dart';
 import '../core/models.dart';
 import '../core/services.dart';
@@ -260,7 +262,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         },
         child: Focus(
           autofocus: true,
-          child: Scaffold(
+          child: PhoneFullScreen(landscape: true, child: Scaffold(
             backgroundColor: Colors.black,
             body: Row(
               children: [
@@ -268,7 +270,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: Stack(
                     children: [
                       Positioned.fill(
-                        child: MaterialDesktopVideoControlsTheme(
+                        child: onAndroid ? _touchVideo(p) : MaterialDesktopVideoControlsTheme(
                           normal: MaterialDesktopVideoControlsThemeData(
                             seekBarPositionColor: p.seal,
                             seekBarThumbColor: p.seal,
@@ -276,37 +278,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             seekBarColor: Colors.white12,
                             buttonBarButtonColor: Colors.white,
                             topButtonBar: [
-                              MaterialDesktopCustomButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.of(context).maybePop()),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(widget.entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.caption(Colors.white70)),
-                                    Text(unit.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.title(Colors.white)),
-                                  ],
-                                ),
-                              ),
-                              if (stream != null && stream!.quality.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: Text(stream!.quality, style: InkType.caption(Colors.white70)),
-                                ),
-                              Tooltip(
-                                message: 'Quality, subtitles, audio, speed',
-                                child: MaterialDesktopCustomButton(
-                                  icon: const Icon(Icons.tune_rounded),
-                                  onPressed: () => setState(() => panel = panel == 'options' ? null : 'options'),
-                                ),
-                              ),
-                              Tooltip(
-                                message: 'Episodes',
-                                child: MaterialDesktopCustomButton(
-                                  icon: const Icon(Icons.format_list_bulleted_rounded),
-                                  onPressed: () => setState(() => panel = panel == 'episodes' ? null : 'episodes'),
-                                ),
-                              ),
+                              ..._topButtons(),
                             ],
                           ),
                           fullscreen: const MaterialDesktopVideoControlsThemeData(),
@@ -365,10 +337,74 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
               ],
             ),
-          ),
+          )),
         ),
       ),
     );
+  }
+
+  Widget _barButton(IconData icon, VoidCallback onPressed) => onAndroid
+      ? MaterialCustomButton(icon: Icon(icon), onPressed: onPressed)
+      : MaterialDesktopCustomButton(icon: Icon(icon), onPressed: onPressed);
+
+  /// Across the top of the video: back, what's playing, options and episodes.
+  List<Widget> _topButtons() => [
+        _barButton(Icons.arrow_back_rounded, () => Navigator.of(context).maybePop()),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(widget.entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.caption(Colors.white70)),
+              Text(unit.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.title(Colors.white)),
+            ],
+          ),
+        ),
+        if (stream != null && stream!.quality.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Text(stream!.quality, style: InkType.caption(Colors.white70)),
+          ),
+        Tooltip(
+          message: 'Quality, subtitles, audio, speed',
+          child: _barButton(Icons.tune_rounded, () => setState(() => panel = panel == 'options' ? null : 'options')),
+        ),
+        Tooltip(
+          message: 'Episodes',
+          child: _barButton(Icons.format_list_bulleted_rounded, () => setState(() => panel = panel == 'episodes' ? null : 'episodes')),
+        ),
+      ];
+
+  /// Touch controls: tap to show them, double-tap the sides to skip, slide up and down
+  /// for brightness (left) and volume (right), hold for double speed.
+  Widget _touchVideo(InkPalette p) {
+    final theme = MaterialVideoControlsThemeData(
+      seekBarPositionColor: p.seal,
+      seekBarThumbColor: p.seal,
+      seekBarBufferColor: Colors.white24,
+      seekBarColor: Colors.white12,
+      seekBarMargin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      bottomButtonBarMargin: const EdgeInsets.fromLTRB(16, 0, 16, 34),
+      volumeGesture: true,
+      brightnessGesture: true,
+      seekGesture: true,
+      seekOnDoubleTap: true,
+      speedUpOnLongPress: true,
+      visibleOnMount: true,
+      topButtonBar: _topButtons(),
+      primaryButtonBar: [
+        const Spacer(flex: 2),
+        MaterialCustomButton(icon: const Icon(Icons.skip_previous_rounded), iconSize: 34, onPressed: index > 0 ? () => _load(index - 1) : () {}),
+        const Spacer(),
+        const MaterialPlayOrPauseButton(iconSize: 52),
+        const Spacer(),
+        MaterialCustomButton(icon: const Icon(Icons.skip_next_rounded), iconSize: 34, onPressed: index + 1 < widget.units.length ? () => _load(index + 1) : () {}),
+        const Spacer(flex: 2),
+      ],
+      bottomButtonBar: const [MaterialPositionIndicator()],
+    );
+    return MaterialVideoControlsTheme(normal: theme, fullscreen: theme, child: Video(controller: controller, controls: MaterialVideoControls));
   }
 
   Widget _episodes(InkPalette p) {

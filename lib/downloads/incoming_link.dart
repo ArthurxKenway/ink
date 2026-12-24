@@ -1,3 +1,6 @@
+/// What comes before the path when Android opens a .torrent file with Ink.
+const torrentFileLink = 'torrent-file:';
+
 /// The download link inside something Ink was opened with: a `magnet:` link,
 /// or `ink://download?url=<link>` (the link URL-encoded). Anything else is null.
 String? parseIncomingLink(String arg) {

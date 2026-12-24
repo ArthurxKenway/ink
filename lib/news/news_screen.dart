@@ -8,6 +8,7 @@ import '../browser/web_browser_screen.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../feeds/feed_source_service.dart';
+import '../platform/form_factor.dart';
 import '../theme/ink_theme.dart';
 import '../ui/brand.dart';
 import '../ui/primitives.dart';
@@ -158,7 +159,13 @@ class _NewsScreenState extends State<NewsScreen> {
             ),
             SliverPadding(
               padding: EdgeInsets.fromLTRB(Gap.page, Gap.xl, Gap.page, Gap.page),
-              sliver: SliverGrid.builder(
+              sliver: isCompact(context)
+                  ? SliverList.separated(
+                      itemCount: all.length - 1,
+                      separatorBuilder: (_, _) => Divider(color: context.ink.hairline, height: 1),
+                      itemBuilder: (context, i) => _StoryCard(item: all[i + 1], compact: true, onTap: () => _open(all[i + 1])),
+                    )
+                  : SliverGrid.builder(
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 380, mainAxisSpacing: 26, crossAxisSpacing: 20, mainAxisExtent: 330),
                 itemCount: all.length - 1,
                 itemBuilder: (context, i) => _StoryCard(item: all[i + 1], onTap: () => _open(all[i + 1])),
@@ -349,13 +356,40 @@ class _TopStory extends StatelessWidget {
 }
 
 class _StoryCard extends StatelessWidget {
-  const _StoryCard({required this.item, required this.onTap});
+  const _StoryCard({required this.item, required this.onTap, this.compact = false});
+
+  /// A phone's list: the words, with a small picture beside them.
+  final bool compact;
   final NewsItem item;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
+    if (compact) {
+      return Hover(
+        onTap: onTap,
+        ring: 12,
+        builder: (context, h) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _Meta(item),
+                  const SizedBox(height: 5),
+                  Text(item.title, maxLines: 4, overflow: TextOverflow.ellipsis, style: InkType.title(p.ink).copyWith(fontSize: 15.5, height: 1.3, fontWeight: FontWeight.w700)),
+                ]),
+              ),
+              const SizedBox(width: 14),
+              SizedBox(width: 112, child: AspectRatio(aspectRatio: 4 / 3, child: _ItemImage(item: item))),
+            ]),
+          ),
+        ),
+      );
+    }
     return Hover(
       onTap: onTap,
       ring: 14,
@@ -587,7 +621,7 @@ class _AddSourceDialogState extends State<_AddSourceDialog> {
           title: const Text('Add a news source'),
           content: SizedBox(
             width: 520,
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text('Paste a site’s address (or its RSS feed). Ink finds the feed the site offers.', style: InkType.caption(p.inkMuted).copyWith(height: 1.4)),
               const SizedBox(height: Gap.sm),
               Row(children: [
@@ -621,7 +655,7 @@ class _AddSourceDialogState extends State<_AddSourceDialog> {
                           ),
                   ]),
                 ),
-            ]),
+            ])),
           ),
           actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
         );

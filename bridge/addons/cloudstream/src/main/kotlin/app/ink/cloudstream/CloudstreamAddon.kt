@@ -6,6 +6,7 @@ import app.ink.bridge.spi.AddonHost
 import app.ink.bridge.spi.BridgeAddon
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.extractorApis
@@ -18,15 +19,13 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Request
+import java.io.Closeable
 import java.io.File
 import java.net.URI
-import java.net.URLClassLoader
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.security.MessageDigest
-import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
 /** What ink-cloudstream records about an installed plugin (plugins/<internalName>/plugin.json). */
@@ -67,7 +66,7 @@ data class PluginMeta(
 
 class LoadedPlugin(
     val meta: PluginMeta,
-    val loader: URLClassLoader?,
+    val loader: ClassLoader?,
     val plugin: BasePlugin?,
     val apis: List<Pair<Long, MainAPI>>,
     val error: String? = null,
@@ -84,10 +83,6 @@ class CloudstreamAddon : BridgeAddon {
     private val installed = ConcurrentHashMap<String, LoadedPlugin>()
     private val sources = ConcurrentHashMap<Long, MainAPI>()
     private val installLock = Any()
-    private val http = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .connectTimeout(Duration.ofSeconds(30))
-        .build()
     private lateinit var calls: SourceCalls
 
     override fun start(host: AddonHost) {
@@ -223,7 +218,7 @@ class CloudstreamAddon : BridgeAddon {
     private fun load(dir: File, meta: PluginMeta): LoadedPlugin {
         val jar = File(dir, meta.jar)
         if (!jar.isFile) return LoadedPlugin(meta, null, null, emptyList(), "converted jar ${meta.jar} is missing")
-        val loader = URLClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader)
+        val loader = host.openCode(jar, javaClass.classLoader!!)
         val filename = File(dir, "plugin.cs3").absolutePath
         val before = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }.toSet()
         val extractorsBefore = extractorApis.withLock { extractorApis.toList() }.size
@@ -265,7 +260,7 @@ class CloudstreamAddon : BridgeAddon {
         APIHolder.allProviders.withLock { APIHolder.allProviders.removeAll { it in apis } }
         val filename = p.plugin?.filename
         if (filename != null) extractorApis.withLock { extractorApis.removeAll { it.sourcePlugin == filename } }
-        runCatching { p.loader?.close() }
+        runCatching { (p.loader as? Closeable)?.close() }
         return p
     }
 
@@ -307,15 +302,16 @@ class CloudstreamAddon : BridgeAddon {
         } catch (e: Exception) {
             throw AddonException(400, "notfound", "Bad URL: $url")
         }
-        val req = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(5))
-            .header("User-Agent", host.userAgent ?: "ink-bridge")
-            .GET().build()
-        val res = try {
-            http.send(req, HttpResponse.BodyHandlers.ofFile(to.toPath()))
+        val client = app.baseClient.newBuilder().callTimeout(5, TimeUnit.MINUTES).build()
+        val req = Request.Builder().url(uri.toString()).header("User-Agent", host.userAgent ?: "ink-bridge").build()
+        try {
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) throw AddonException(502, "network", "Download failed (HTTP ${res.code}): $url")
+                to.outputStream().use { out -> res.body.byteStream().copyTo(out) }
+            }
         } catch (e: java.io.IOException) {
             throw AddonException(502, "network", "Download failed: ${e.message ?: e.javaClass.simpleName}")
         }
-        if (res.statusCode() !in 200..299) throw AddonException(502, "network", "Download failed (HTTP ${res.statusCode()}): $url")
     }
 
     companion object {

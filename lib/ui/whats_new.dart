@@ -29,6 +29,24 @@ class PatchChange {
 /// pubspec.yaml has none.
 const patchNotes = [
   PatchNotes(
+    '1.1.0',
+    headline: 'Ink on your phone',
+    intro: 'Ink now runs on Android phones, with the same extensions, library and backups as on your computer.',
+    open: Destination.home,
+    changes: [
+      PatchChange(Icons.phone_android_rounded, 'Ink for Android',
+          'Novels, manga, anime, music, news, the web browser and downloads, on 64-bit phones with Android 8 or newer.'),
+      PatchChange(Icons.touch_app_rounded, 'Made for touch',
+          'Hold a title, episode or song for its menu. In the player, double-tap to skip and slide for volume and brightness.'),
+      PatchChange(Icons.headphones_rounded, 'Keeps playing',
+          'Music carries on with the screen off, with controls on the lock screen and your headphones.'),
+      PatchChange(Icons.sports_esports_rounded, 'Your phone’s games',
+          'The Games tab lists the games on your phone and counts the time you play. PC games stay on your PC.'),
+      PatchChange(Icons.sync_alt_rounded, 'Bring your library',
+          'Make a backup on your computer in Settings, then restore it on your phone.'),
+    ],
+  ),
+  PatchNotes(
     '1.0.13',
     headline: 'Manga extensions, fixed',
     intro: 'Newer Mihon extensions install again, and you’ll see what changed after every update.',

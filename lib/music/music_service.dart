@@ -975,7 +975,7 @@ class MusicService extends ChangeNotifier {
 
   Future<AudioStream> _stream(Track t) async {
     if (t.isLocal) {
-      if (!await io.fileExists(t.path!)) throw InkException('“${t.title}” isn’t on this computer any more.');
+      if (!await io.fileExists(t.path!)) throw InkException('“${t.title}” isn’t on this device any more.');
       return AudioStream(t.path!, expires: DateTime(9999));
     }
     final local = downloads[t.id];

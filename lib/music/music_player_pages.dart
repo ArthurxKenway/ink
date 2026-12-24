@@ -41,10 +41,12 @@ class _Queue extends StatelessWidget {
               Expanded(
                 child: Text(
                   m.playingFrom == null ? 'Next up' : 'Next from: ${m.playingFrom}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: InkType.label(p.inkMuted).copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              if (next.isNotEmpty) InkButton(label: 'Clear queue', style: InkButtonStyle.ghost, dense: true, onPressed: m.clearQueue),
+              if (next.isNotEmpty) InkButton(label: isCompact(context) ? 'Clear' : 'Clear queue', style: InkButtonStyle.ghost, dense: true, onPressed: m.clearQueue),
               const SizedBox(width: Gap.md),
               Text('Autoplay', style: InkType.caption(p.inkMuted)),
               const SizedBox(width: Gap.sm),
@@ -165,7 +167,7 @@ class _LyricsState extends State<_Lyrics> {
     final t = m.current;
     final l = _lines;
     Widget note(String s, {Widget? action}) => Center(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(Gap.xxl),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Text(s, style: InkType.heading(p.ink, size: 22), textAlign: TextAlign.center),
@@ -310,20 +312,21 @@ class _SettingsState extends State<_Settings> {
                 const SizedBox(width: Gap.md),
                 Text(q.label, style: InkType.label(p.ink)),
                 const SizedBox(width: Gap.sm),
-                Text(q.detail, style: InkType.caption(p.inkMuted)),
+                Flexible(child: Text(q.detail, style: InkType.caption(p.inkMuted))),
               ]),
             ),
           ),
         ),
       row('Normalize volume', 'Plays every song at about the same loudness.', InkSwitch(value: m.normalize, onChanged: m.setNormalize)),
       row('Skip silence', 'Cuts the quiet at the start and end of songs, and long gaps in them.', InkSwitch(value: m.skipSilence, onChanged: m.setSkipSilence)),
-      row(
+      // Android picks the speaker or headphones itself.
+      if (!onAndroid) row(
         'Sound output',
         'Where the music plays: speakers, headphones…',
         FutureBuilder<List<(String, String)>>(
           future: _devices ??= m.outputDevices(),
           builder: (context, snap) {
-            final list = snap.data ?? [(m.outputDevice, m.outputDevice == 'auto' ? 'System default' : m.outputDevice)];
+            final list = snap.data?.isNotEmpty == true ? snap.data! : [(m.outputDevice, m.outputDevice == 'auto' ? 'System default' : m.outputDevice)];
             final value = list.any((d) => d.$1 == m.outputDevice) ? m.outputDevice : list.first.$1;
             return ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 260),
@@ -477,7 +480,7 @@ class _SettingsState extends State<_Settings> {
         builder: (context, snap) => row(
           'Download folder',
           snap.data ?? '',
-          Row(mainAxisSize: MainAxisSize.min, children: [
+          onAndroid ? const SizedBox.shrink() : Row(mainAxisSize: MainAxisSize.min, children: [
             if (m.downloadDir.isNotEmpty)
               InkButton(label: 'Use Ink’s folder', style: InkButtonStyle.ghost, dense: true, onPressed: () => setState(() => m.setDownloadDir(''))),
             InkButton(
@@ -505,7 +508,7 @@ class _SettingsState extends State<_Settings> {
           onPressed: m.downloads.isEmpty
               ? null
               : () async {
-                  final ok = await confirm(context, title: 'Remove all downloads?', body: 'The ${songCount(m.downloads.length)} you downloaded are deleted from this computer. They stay in your library.', action: 'Remove');
+                  final ok = await confirm(context, title: 'Remove all downloads?', body: 'The ${songCount(m.downloads.length)} you downloaded are deleted from this device. They stay in your library.', action: 'Remove');
                   if (ok) await m.removeDownloads(m.downloadedTracks);
                 },
         ),
@@ -699,6 +702,9 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
   @override
   Widget build(BuildContext context) {
     final m = App.music;
+    final phone = isCompact(context);
+    // Held sideways: the art goes beside the title, not above it.
+    final flat = MediaQuery.sizeOf(context).height < 520;
     return Scaffold(
       backgroundColor: Colors.black,
       body: CallbackShortcuts(
@@ -742,10 +748,10 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                   ),
                   SafeArea(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(48, 32, 48, 40),
+                      padding: phone ? const EdgeInsets.fromLTRB(20, 12, 20, 20) : const EdgeInsets.fromLTRB(48, 32, 48, 40),
                       child: Column(children: [
                         Row(children: [
-                          Expanded(child: Text(m.playingFrom == null ? 'Now playing' : 'Playing from ${m.playingFrom}', style: InkType.label(Colors.white70))),
+                          Expanded(child: Text(m.playingFrom == null ? 'Now playing' : 'Playing from ${m.playingFrom}', maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.label(Colors.white70))),
                           InkIconButton(
                             icon: Icons.lyrics_outlined,
                             tooltip: 'Lyrics · L',
@@ -760,39 +766,62 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                             active: _side == _Side.queue,
                             onPressed: () => _toggle(_Side.queue),
                           ),
-                          InkIconButton(icon: Icons.close_fullscreen_rounded, tooltip: 'Exit full screen · Esc', color: Colors.white, onPressed: () => Navigator.of(context).pop()),
+                          if (phone)
+                            Builder(
+                              builder: (context) => InkIconButton(
+                                icon: m.sleepSet ? Icons.bedtime_rounded : Icons.bedtime_outlined,
+                                tooltip: 'Sleep timer',
+                                color: m.sleepSet ? Colors.white : Colors.white60,
+                                onPressed: () => sleepTimerMenu(context, (context.findRenderObject() as RenderBox).localToGlobal(const Offset(0, 36))),
+                              ),
+                            ),
+                          InkIconButton(icon: phone ? Icons.keyboard_arrow_down_rounded : Icons.close_fullscreen_rounded, tooltip: 'Exit full screen · Esc', color: Colors.white, onPressed: () => Navigator.of(context).pop()),
                         ]),
                         const SizedBox(height: Gap.lg),
                         Expanded(
                           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                            Expanded(
+                            // On a phone the lyrics or queue take the art's place.
+                            if (!phone || _side == _Side.none) Expanded(
                               child: LayoutBuilder(builder: (context, c) {
-                                final art = (_side == _Side.none ? c.maxHeight * .72 : c.maxWidth * .55).clamp(160.0, 520.0);
-                                return Column(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    DecoratedBox(
+                                final art = flat
+                                    ? c.maxHeight
+                                    : phone
+                                    ? math.min(c.maxWidth, c.maxHeight * .7)
+                                    : (_side == _Side.none ? c.maxHeight * .72 : c.maxWidth * .55).clamp(160.0, 520.0);
+                                final cover = DecoratedBox(
                                       decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .5), blurRadius: 50, offset: const Offset(0, 16))]),
                                       child: MusicArt(url: t.art, size: art, radius: 10),
-                                    ),
-                                    const SizedBox(height: 28),
-                                    Text(t.title, style: InkType.display(Colors.white, size: 48).copyWith(fontWeight: FontWeight.w800), maxLines: 2, overflow: TextOverflow.ellipsis),
+                                    );
+                                final words = [
+                                    Text(t.title, style: InkType.display(Colors.white, size: flat ? 22 : (phone ? 28 : 48)).copyWith(fontWeight: FontWeight.w800), maxLines: 2, overflow: TextOverflow.ellipsis),
                                     const SizedBox(height: Gap.sm),
                                     Text(
                                       [t.artist, if (t.album != null) t.album].join(' · '),
-                                      style: InkType.heading(Colors.white70, size: 22),
+                                      style: InkType.heading(Colors.white70, size: phone ? 16 : 22),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
-                                  ],
+                                ];
+                                if (flat) {
+                                  return Row(children: [
+                                    cover,
+                                    const SizedBox(width: 24),
+                                    Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: words)),
+                                  ]);
+                                }
+                                return Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [cover, const SizedBox(height: 28), ...words],
                                 );
                               }),
                             ),
                             if (_side != _Side.none) ...[
-                              const SizedBox(width: 40),
-                              SizedBox(
-                                width: 460,
+                              if (!phone) const SizedBox(width: 40),
+                              Flexible(
+                                flex: phone ? 1 : 0,
+                                child: SizedBox(
+                                width: phone ? double.infinity : 460,
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
                                   child: ColoredBox(
@@ -801,10 +830,11 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                   ),
                                 ),
                               ),
+                              ),
                             ],
                           ]),
                         ),
-                        const SizedBox(height: 32),
+                        SizedBox(height: flat ? 8 : 32),
                         const FullScreenControls(),
                       ]),
                     ),
@@ -913,7 +943,7 @@ class FullScreenControls extends StatelessWidget {
         },
       ),
       const SizedBox(height: Gap.md),
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+      FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         InkIconButton(
           icon: m.smartShuffle ? Icons.auto_awesome_rounded : Icons.shuffle_rounded,
           tooltip: 'Shuffle',
@@ -935,7 +965,7 @@ class FullScreenControls extends StatelessWidget {
           size: 44,
           onPressed: m.cycleRepeat,
         ),
-      ]),
+      ])),
     ]);
   }
 }

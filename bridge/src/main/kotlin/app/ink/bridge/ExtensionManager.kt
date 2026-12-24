@@ -23,8 +23,6 @@ import eu.kanade.tachiyomi.source.Source as MangaSource
 import ireader.core.source.Source as NovelSource
 import java.io.File
 import java.io.IOException
-import java.net.URL
-import java.net.URLClassLoader
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -78,7 +76,7 @@ data class ExtensionMeta(
 
 class LoadedExtension(
     val meta: ExtensionMeta,
-    val loader: URLClassLoader?,
+    val loader: ClassLoader?,
     val sources: List<AnimeCatalogueSource>,
     val error: String? = null,
     val mangaSources: List<MangaSource> = emptyList(),
@@ -149,7 +147,7 @@ class ExtensionManager(private val root: File) {
             // Unique per install: a jar still held by a loaded class loader cannot be overwritten on Windows.
             val jarName = "${info.versionCode}-$digest-${System.currentTimeMillis()}.jar"
             val jarFile = File(dir, jarName)
-            dex2jar(apk, jarFile)
+            prepareCode(apk, jarFile)
             apk.copyTo(File(dir, "extension.apk"), overwrite = true)
 
             val meta = ExtensionMeta(
@@ -224,14 +222,14 @@ class ExtensionManager(private val root: File) {
         sources.entries.removeIf { it.value.second == pkg }
         mangaSources.entries.removeIf { it.value.second == pkg }
         novelSources.entries.removeIf { it.value.second == pkg }
-        runCatching { old.loader?.close() }
+        CodeLoader.close(old.loader)
         return old
     }
 
     private fun load(dir: File, meta: ExtensionMeta): LoadedExtension {
         val jar = File(dir, meta.jar)
         if (!jar.isFile) return LoadedExtension(meta, null, emptyList(), "converted jar is missing; reinstall the extension")
-        val loader = ChildFirstClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader)
+        val loader = CodeLoader.open(jar, javaClass.classLoader!!) { name -> SHARED_WITH_EXTENSIONS.any { name.startsWith(it) } }
         if (meta.kind == "manga") return loadManga(meta, loader)
         if (meta.kind == "novel") return loadNovel(dir, meta, loader)
         return try {
@@ -251,12 +249,12 @@ class ExtensionManager(private val root: File) {
         } catch (t: Throwable) {
             val cause = rootCause(t)
             System.err.println("[ink-bridge] failed to load ${meta.pkg}: $cause")
-            runCatching { loader.close() }
+            CodeLoader.close(loader)
             LoadedExtension(meta, null, emptyList(), describeLoadError(cause))
         }
     }
 
-    private fun loadManga(meta: ExtensionMeta, loader: URLClassLoader): LoadedExtension = try {
+    private fun loadManga(meta: ExtensionMeta, loader: ClassLoader): LoadedExtension = try {
         val instances = meta.classes.flatMap { className ->
             when (val obj = Class.forName(className, false, loader).getDeclaredConstructor().newInstance()) {
                 is MangaSource -> listOf(obj)
@@ -270,7 +268,7 @@ class ExtensionManager(private val root: File) {
     } catch (t: Throwable) {
         val cause = rootCause(t)
         System.err.println("[ink-bridge] failed to load ${meta.pkg}: $cause")
-        runCatching { loader.close() }
+        CodeLoader.close(loader)
         LoadedExtension(meta, null, emptyList(), describeLoadError(cause))
     }
 
@@ -278,7 +276,7 @@ class ExtensionManager(private val root: File) {
      * IReader sources take ireader.core.source.Dependencies in their constructor, as IReader's
      * own desktop loader (DesktopCatalogLoader) creates them.
      */
-    private fun loadNovel(dir: File, meta: ExtensionMeta, loader: URLClassLoader): LoadedExtension = try {
+    private fun loadNovel(dir: File, meta: ExtensionMeta, loader: ClassLoader): LoadedExtension = try {
         val deps = ireader.core.source.Dependencies(IReaderRuntime.httpClients, IReaderRuntime.preferences(dir))
         val instances = meta.classes.map { className ->
             val cls = Class.forName(className, false, loader)
@@ -292,7 +290,7 @@ class ExtensionManager(private val root: File) {
     } catch (t: Throwable) {
         val cause = rootCause(t)
         System.err.println("[ink-bridge] failed to load ${meta.pkg}: $cause")
-        runCatching { loader.close() }
+        CodeLoader.close(loader)
         LoadedExtension(meta, null, emptyList(), describeLoadError(cause))
     }
 
@@ -385,14 +383,14 @@ class ExtensionManager(private val root: File) {
         )
     }
 
-    private fun dex2jar(apk: File, out: File) {
+    private fun prepareCode(apk: File, out: File) {
         try {
-            DexToJar.convert(apk, out)
+            CodeLoader.prepare(apk, out)
         } catch (e: Exception) {
             out.delete()
-            throw BridgeError(500, "internal", "dex2jar could not convert the APK: ${e.message}")
+            throw BridgeError(500, "internal", "The extension's code could not be converted: ${e.message}")
         }
-        if (!out.isFile) throw BridgeError(500, "internal", "dex2jar produced no output")
+        if (!out.isFile) throw BridgeError(500, "internal", "Converting the extension produced no output")
     }
 
     private fun download(url: String, to: File) {
@@ -461,46 +459,19 @@ fun describeLoadError(t: Throwable): String = when (t) {
 }
 
 /**
- * Child-first for the extension's own classes (and any libraries bundled in its APK),
- * parent-first for the shared API so that types like AnimeSource, OkHttpClient and
- * kotlin.* are the same classes on both sides.
+ * Classes extensions share with the bridge. Their own classes (and any libraries bundled in
+ * the APK) come first; for these names the bridge's come first, so that types like AnimeSource,
+ * OkHttpClient and kotlin.* are the same classes on both sides.
  */
-class ChildFirstClassLoader(urls: Array<URL>, parent: ClassLoader) : URLClassLoader(urls, parent) {
-    override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        synchronized(getClassLoadingLock(name)) {
-            findLoadedClass(name)?.let { return it }
-            val c = if (PARENT_FIRST.any { name.startsWith(it) }) {
-                try {
-                    parent.loadClass(name)
-                } catch (_: ClassNotFoundException) {
-                    findClass(name)
-                }
-            } else {
-                try {
-                    findClass(name)
-                } catch (_: ClassNotFoundException) {
-                    parent.loadClass(name)
-                }
-            }
-            if (resolve) resolveClass(c)
-            return c
-        }
-    }
-
-    override fun getResource(name: String): URL? = findResource(name) ?: super.getResource(name)
-
-    companion object {
-        private val PARENT_FIRST = listOf(
-            "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.w3c.", "org.xml.",
-            "kotlin.", "kotlinx.", "okhttp3.", "okio.", "org.jsoup.", "rx.", "uy.kohesive.injekt.",
-            "android.", "androidx.preference.", "app.cash.quickjs.", "org.json.", "fi.iki.elonen.",
-            "eu.kanade.tachiyomi.animesource.", "eu.kanade.tachiyomi.network.", "eu.kanade.tachiyomi.util.",
-            "eu.kanade.tachiyomi.torrentutils.", "eu.kanade.tachiyomi.AppInfo", "app.ink.bridge.",
-            "org.mozilla.javascript.",
-            "eu.kanade.tachiyomi.source.", "tachiyomi.core.", "mihon.core.", "androidx.compose.",
-            // IReader's source-api and the libraries it hands to extensions.
-            "ireader.core.", "io.ktor.", "com.fleeksoft.ksoup.", "co.touchlab.kermit.", "org.koin.",
-            "com.google.gson.",
-        )
-    }
-}
+private val SHARED_WITH_EXTENSIONS = listOf(
+    "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.w3c.", "org.xml.",
+    "kotlin.", "kotlinx.", "okhttp3.", "okio.", "org.jsoup.", "rx.", "uy.kohesive.injekt.",
+    "android.", "androidx.preference.", "app.cash.quickjs.", "org.json.", "fi.iki.elonen.",
+    "eu.kanade.tachiyomi.animesource.", "eu.kanade.tachiyomi.network.", "eu.kanade.tachiyomi.util.",
+    "eu.kanade.tachiyomi.torrentutils.", "eu.kanade.tachiyomi.AppInfo", "app.ink.bridge.",
+    "org.mozilla.javascript.",
+    "eu.kanade.tachiyomi.source.", "tachiyomi.core.", "mihon.core.", "androidx.compose.",
+    // IReader's source-api and the libraries it hands to extensions.
+    "ireader.core.", "io.ktor.", "com.fleeksoft.ksoup.", "co.touchlab.kermit.", "org.koin.",
+    "com.google.gson.",
+)

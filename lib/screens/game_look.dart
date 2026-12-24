@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/services.dart';
 import '../games/games.dart';
 import '../platform/platform.dart' show pickImageFile;
+import '../platform/form_factor.dart';
 import '../theme/ink_theme.dart';
 import '../ui/art.dart';
 import '../ui/primitives.dart';
@@ -76,14 +77,15 @@ class _GameLookState extends State<_GameLook> {
 
   Widget _picture(String label, String help, String? mine, String? current, void Function(Game g, String? v) set, {BoxFit fit = BoxFit.cover, double ratio = 16 / 9}) {
     final p = context.ink;
+    final small = isCompact(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: Container(
-            width: 132,
-            height: 132 / ratio,
+            width: small ? 84 : 132,
+            height: (small ? 84 : 132) / ratio,
             color: Colors.black26,
             child: ArtImage(sources: [current], fit: fit, cacheWidth: 320, fallback: Icon(Icons.image_outlined, color: p.inkFaint)),
           ),
@@ -118,7 +120,7 @@ class _GameLookState extends State<_GameLook> {
     String where(double y) => y <= -.66 ? 'Top' : (y >= .66 ? 'Bottom' : (y.abs() < .2 ? 'Middle' : (y < 0 ? 'Upper' : 'Lower')));
     return Dialog(
       alignment: Alignment.centerRight,
-      insetPadding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+      insetPadding: EdgeInsets.all(isCompact(context) ? 14 : 24),
       child: SizedBox(
         width: 520,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [

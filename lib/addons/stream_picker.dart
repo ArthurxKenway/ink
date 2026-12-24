@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../core/services.dart';
+import '../platform/form_factor.dart';
 import '../screens/player_screen.dart';
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
@@ -103,7 +104,7 @@ class _StreamPickerState extends State<StreamPicker> {
               child: Row(children: [
                 SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: p.inkMuted)),
                 const SizedBox(width: 10),
-                Text('Asking ${installed.where((a) => a.id == id).firstOrNull?.name ?? id}…', style: InkType.caption(p.inkMuted)),
+                Expanded(child: Text('Asking ${installed.where((a) => a.id == id).firstOrNull?.name ?? id}…', style: InkType.caption(p.inkMuted))),
               ]),
             ),
         ],
@@ -128,17 +129,17 @@ class _StreamPickerState extends State<StreamPicker> {
     final p = context.ink;
     return Dialog(
       backgroundColor: p.surface,
-      insetPadding: const EdgeInsets.all(32),
+      insetPadding: EdgeInsets.all(isCompact(context) ? 14 : 32),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680, maxHeight: 720),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 22, 24, 12),
+          padding: isCompact(context) ? const EdgeInsets.fromLTRB(16, 16, 16, 10) : const EdgeInsets.fromLTRB(24, 22, 24, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(widget.title ?? 'Pick a stream', style: InkType.heading(p.ink, size: 20).copyWith(fontWeight: FontWeight.w800)),
+                  Text(widget.title ?? 'Pick a stream', maxLines: 2, overflow: TextOverflow.ellipsis, style: InkType.heading(p.ink, size: 20).copyWith(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 4),
                   Text(
                     '${widget.id}  ·  ${_waiting.isEmpty ? '$total stream${total == 1 ? '' : 's'}' : 'searching…'}',
@@ -191,9 +192,11 @@ class _AddonHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
       child: Row(children: [
-        Text(r.addon.name, style: InkType.label(p.ink).copyWith(fontWeight: FontWeight.w700, fontSize: 14)),
+        Flexible(
+          child: Text(r.addon.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.label(p.ink).copyWith(fontWeight: FontWeight.w700, fontSize: 14)),
+        ),
         const SizedBox(width: 8),
-        Expanded(
+        Flexible(
           child: Text(note, overflow: TextOverflow.ellipsis, style: InkType.caption(r.error != null ? p.danger : p.inkFaint)),
         ),
       ]),

@@ -4,15 +4,18 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../platform/android_native.dart';
 import '../addons/addon_title_screen.dart';
 import '../addons/addons_screen.dart';
 import '../browser/web_browser_screen.dart';
 import '../downloads/downloads_drawer.dart';
+import '../downloads/incoming_link.dart';
 import '../downloads/link_handler.dart';
 import '../downloads/local_download_engine.dart' show DownloadEngineState;
 import '../music/music_screen.dart';
 import '../music/now_playing_bar.dart';
 import '../news/news_screen.dart';
+import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -116,8 +119,20 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
       if (!mounted) return;
+      if (link.startsWith(torrentFileLink)) return _openTorrentFile(XFile(link.substring(torrentFileLink.length)));
       await showAddDownload(context, link: link, fromBrowser: true);
     });
+  }
+
+  Future<void> _openTorrentFile(XFile f) async {
+    final ok = await confirm(context, title: 'Download this torrent?', body: 'Its files go to ${App.downloadDir}.', action: 'Download');
+    if (!ok || !mounted) return;
+    try {
+      await App.downloads.addTorrent(await f.readAsBytes(), App.downloadDir);
+      if (mounted) toast(context, 'Added to Downloads', action: 'Show', onAction: () => showDownloadsDrawer(context));
+    } catch (e) {
+      if (mounted) toast(context, e is InkException ? [e.message, ?e.hint].join(' ') : '$e');
+    }
   }
 
   @override
@@ -200,6 +215,10 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
 
   /// B button, Escape, Android back: close a dialog or page, then return Home, then leave.
   void _back() {
+    // The Web tab: back a page first.
+    final dialog = Navigator.of(context, rootNavigator: true).canPop();
+    if (onAndroid && !dialog && current == Destination.music && MusicScreen.back()) return;
+    if (current == Destination.web && !Navigator.of(context, rootNavigator: true).canPop() && WebBrowserScreen.back()) return;
     final root = Navigator.of(context, rootNavigator: true);
     if (root.canPop()) {
       root.maybePop();
@@ -252,6 +271,8 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
 
   Widget _scaffold() {
     final compact = Gap.compact = isCompact(context);
+    // With the keyboard up, a phone's whole screen goes to the page.
+    final typing = compact && MediaQuery.viewInsetsOf(context).bottom > 0;
     final pages = FadeTransition(
       opacity: CurvedAnimation(parent: _fade, curve: Curves.easeOutCubic),
       child: IndexedStack(
@@ -289,11 +310,12 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
         backgroundColor: Colors.transparent,
         body: CanvasBackdrop(
           under: const _SpotlightBackdrop(),
-          child: Column(children: [
+          // Bars and cutouts are kept clear here, so pages don't leave room for them again.
+          child: SafeArea(top: false, bottom: false, child: Column(children: [
             SafeArea(bottom: false, child: _TopBar(current: current, onSelect: go, compact: compact, onSearch: _search)),
-            Expanded(child: pages),
+            Expanded(child: MediaQuery.removePadding(context: context, removeLeft: true, removeTop: true, removeRight: true, removeBottom: true, child: pages)),
             // Music keeps playing in every tab, with its player along the bottom.
-            NowPlayingBar(
+            if (!typing) NowPlayingBar(
               compact: compact,
               onOpenMusic: () => go(Destination.music),
               onOpenQueue: () {
@@ -305,8 +327,11 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
                 MusicScreen.openLyrics.value++;
               },
             ),
-            if (compact) _BottomNav(current: current, onSelect: go) else const _HintBar(),
-          ]),
+            if (compact) ...[
+              if (!typing) _BottomNav(current: current, onSelect: go),
+            ] else
+              SafeArea(top: false, child: touchUi && !Pad.instance.connected ? const SizedBox.shrink() : const _HintBar()),
+          ])),
         ),
       ),
     );
@@ -317,6 +342,10 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
 /// Closes Ink the normal way (saving everything), installs the downloaded update
 /// with the installer's progress window, and opens Ink again.
 Future<void> restartToUpdate() async {
+  if (onAndroid) {
+    await App.appUpdater.installNow(() async {});
+    return;
+  }
   await App.appUpdater.installNow(() => hasWindowChrome ? windowManager.close() : Future.value());
 }
 
@@ -329,6 +358,16 @@ class _UpdateButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: u,
       builder: (context, _) {
+        if (onAndroid) {
+          final newer = u.state == UpdateState.idle && u.release != null;
+          if (!newer && u.state != UpdateState.ready) return const SizedBox.shrink();
+          return InkIconButton(
+            icon: Icons.system_update_rounded,
+            tooltip: 'Ink ${u.release?.version} is out',
+            active: true,
+            onPressed: () => AppShell.of(context).go(Destination.settings),
+          );
+        }
         if (u.state != UpdateState.ready && u.state != UpdateState.installing) return const SizedBox.shrink();
         return Padding(
           padding: const EdgeInsets.only(right: 12),
@@ -393,7 +432,10 @@ class _TopBar extends StatelessWidget {
           )
         else
           const Spacer(),
-        if (!compact) _SearchButton(onTap: onSearch, iconOnly: MediaQuery.sizeOf(context).width < 1280),
+        if (compact)
+          InkIconButton(icon: Icons.search_rounded, tooltip: 'Search', size: 40, color: p.ink, onPressed: onSearch)
+        else
+          _SearchButton(onTap: onSearch, iconOnly: MediaQuery.sizeOf(context).width < 1280),
         const _UpdateButton(),
         const DownloadsButton(),
         const SizedBox(width: 18),
@@ -403,7 +445,8 @@ class _TopBar extends StatelessWidget {
               ? Padding(padding: const EdgeInsets.only(right: 16), child: Icon(Icons.sports_esports_rounded, size: 20, color: p.ink.withValues(alpha: .8)))
               : const SizedBox.shrink(),
         ),
-        const IgnorePointer(child: _Clock()),
+        // A phone has its own clock just above.
+        if (!touchUi) const IgnorePointer(child: _Clock()),
         if (hasWindowChrome) ...[
           const SizedBox(width: 16),
           WinButton(icon: Icons.remove_rounded, onTap: () => windowManager.minimize()),
@@ -674,9 +717,63 @@ class _BottomNav extends StatelessWidget {
   final Destination current;
   final ValueChanged<Destination> onSelect;
 
+  /// Five fit across a phone: the ones used most, and the rest behind More.
+  static (List<Destination>, List<Destination>) _split() {
+    final all = Destination.shown;
+    if (all.length <= 5) return (all, const []);
+    const first = [Destination.home, Destination.library, Destination.browse, Destination.music, Destination.watch];
+    final tabs = [for (final d in first) if (all.contains(d)) d].take(4).toList();
+    return (tabs, [for (final d in all) if (!tabs.contains(d)) d]);
+  }
+
+  Future<void> _openMore(BuildContext context, List<Destination> more) async {
+    final p = context.ink;
+    final d = await showModalBottomSheet<Destination>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: p.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final d in more)
+              ListTile(
+                leading: Icon(d.icon, color: d == current ? p.seal : p.inkMuted),
+                title: Text(d.label, style: InkType.title(d == current ? p.seal : p.ink)),
+                onTap: () => Navigator.of(context).pop(d),
+              ),
+            const SizedBox(height: 8),
+          ]),
+        ),
+      ),
+    );
+    if (d != null) onSelect(d);
+  }
+
+  Widget _item(InkPalette p, IconData icon, String label, bool on, VoidCallback onTap) => Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: 52,
+              height: 28,
+              decoration: BoxDecoration(color: on ? p.stroke : Colors.transparent, borderRadius: BorderRadius.circular(99)),
+              child: Icon(icon, size: 18, color: on ? p.onStroke : p.inkMuted),
+            ),
+            const SizedBox(height: 4),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.label(on ? p.ink : p.inkMuted).copyWith(fontSize: 10.5)),
+          ]),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
+    final (tabs, more) = _split();
+    final inMore = more.contains(current);
     return Container(
       decoration: BoxDecoration(
         color: p.canvas.withValues(alpha: .95),
@@ -687,24 +784,8 @@ class _BottomNav extends StatelessWidget {
         child: SizedBox(
           height: 62,
           child: Row(children: [
-            for (final d in Destination.shown)
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onSelect(d),
-                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      width: 52,
-                      height: 28,
-                      decoration: BoxDecoration(color: d == current ? p.stroke : Colors.transparent, borderRadius: BorderRadius.circular(99)),
-                      child: Icon(d.icon, size: 18, color: d == current ? p.onStroke : p.inkMuted),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(d.label, style: InkType.label(d == current ? p.ink : p.inkMuted).copyWith(fontSize: 10.5)),
-                  ]),
-                ),
-              ),
+            for (final d in tabs) _item(p, d.icon, d.label, d == current, () => onSelect(d)),
+            if (more.isNotEmpty) _item(p, inMore ? current.icon : Icons.menu_rounded, inMore ? current.label : 'More', inMore, () => _openMore(context, more)),
           ]),
         ),
       ),

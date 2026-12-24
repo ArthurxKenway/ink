@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../platform/form_factor.dart';
 import '../core/services.dart';
 import '../theme/ink_theme.dart';
 import '../ui/cover.dart' show decodeWidth;
@@ -298,7 +299,8 @@ class CardRow extends StatelessWidget {
   final double height;
   @override
   Widget build(BuildContext context) => SizedBox(
-        height: height,
+        // Taller when the phone's text size is up.
+        height: height + MediaQuery.textScalerOf(context).scale(60) - 60,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.only(top: Gap.md),
@@ -354,9 +356,9 @@ class MusicCard extends StatelessWidget {
                   right: 8,
                   bottom: 8,
                   child: AnimatedSlide(
-                    offset: h ? Offset.zero : const Offset(0, .25),
+                    offset: h || touchUi ? Offset.zero : const Offset(0, .25),
                     duration: const Duration(milliseconds: 150),
-                    child: AnimatedOpacity(opacity: h ? 1 : 0, duration: const Duration(milliseconds: 150), child: PlayCircle(onTap: onPlay, size: 44)),
+                    child: AnimatedOpacity(opacity: h || touchUi ? 1 : 0, duration: const Duration(milliseconds: 150), child: PlayCircle(onTap: onPlay, size: touchUi ? 38 : 44)),
                   ),
                 ),
             ]),
@@ -628,6 +630,8 @@ class TrackRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The extra columns don't fit a phone.
+    final compact = this.compact || isCompact(context);
     final p = context.ink;
     final m = App.music;
     final isCurrent = m.current == t;
@@ -640,7 +644,9 @@ class TrackRow extends StatelessWidget {
       ring: 6,
       cursor: SystemMouseCursors.basic,
       builder: (context, h) => GestureDetector(
-        onDoubleTap: onPlay,
+        behavior: HitTestBehavior.opaque,
+        onTap: touchUi ? onPlay : null,
+        onDoubleTap: touchUi ? null : onPlay,
         onSecondaryTapUp: (d) => showTrackMenu(context, d.globalPosition, t, inPlaylist: inList),
         child: Container(
           height: 56,
@@ -719,7 +725,7 @@ class TrackRow extends StatelessWidget {
                       ),
               ),
             if (added != null && !compact) Expanded(flex: 2, child: Text(added!, style: InkType.caption(p.inkMuted), maxLines: 1)),
-            SizedBox(
+            if (!compact || liked || !touchUi) SizedBox(
               width: 36,
               child: (h || liked)
                   ? InkIconButton(
@@ -731,10 +737,11 @@ class TrackRow extends StatelessWidget {
                     )
                   : null,
             ),
-            SizedBox(width: 52, child: Text(formatDuration(t.duration), style: InkType.numeric(p.inkMuted, size: 13), textAlign: TextAlign.right)),
+            // In a phone's queue the title needs the room more.
+            if (!compact || dragHandle == null) SizedBox(width: 52, child: Text(formatDuration(t.duration), style: InkType.numeric(p.inkMuted, size: 13), textAlign: TextAlign.right)),
             SizedBox(
               width: 36,
-              child: h
+              child: h || touchUi
                   ? Builder(
                       builder: (context) => InkIconButton(
                         icon: Icons.more_horiz_rounded,
@@ -748,7 +755,7 @@ class TrackRow extends StatelessWidget {
                     )
                   : null,
             ),
-            if (dragHandle != null) SizedBox(width: 30, child: h ? dragHandle : null),
+            if (dragHandle != null) SizedBox(width: 30, child: h || touchUi ? dragHandle : null),
             ?trailing,
           ]),
         ),
@@ -1032,7 +1039,7 @@ Future<void> showCredits(BuildContext context, Track t) => showDialog<void>(
                 if (t.album != null) row('Album', t.album!),
                 if (t.year != null) row('Released', '${t.year}'),
                 if (t.duration != null) row('Length', formatDuration(t.duration)),
-                row('Source', t.isLocal ? 'A file on this computer' : 'YouTube Music'),
+                row('Source', t.isLocal ? 'A file on this device' : 'YouTube Music'),
                 if (t.isLocal) row('File', t.path!),
                 Align(alignment: Alignment.centerRight, child: InkButton(label: 'Close', style: InkButtonStyle.ghost, onPressed: () => Navigator.of(context).pop())),
               ]),

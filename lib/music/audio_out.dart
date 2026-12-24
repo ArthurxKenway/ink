@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:media_kit/media_kit.dart';
 
 /// What the music queue plays songs through. The app uses mpv (media_kit) with no
@@ -53,7 +54,8 @@ class MpvAudioOut implements AudioOut {
   @override
   Future<void> setFilters(String af) async {
     final native = _p.platform;
-    if (native is NativePlayer) await native.setProperty('af', af);
+    // Dynamic: the web build's NativePlayer has no setProperty.
+    if (!kIsWeb && native is NativePlayer) await (native as dynamic).setProperty('af', af);
   }
   @override
   Future<void> setSpeed(double speed) => _p.setRate(speed);

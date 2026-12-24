@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../core/models.dart';
 import '../core/services.dart';
+import '../platform/platform.dart' show pickTypes;
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
 
@@ -74,9 +75,7 @@ class PlayerOptions extends StatelessWidget {
   }
 
   Future<void> _loadSubtitleFile(BuildContext context) async {
-    final f = await openFile(acceptedTypeGroups: const [
-      XTypeGroup(label: 'Subtitles', extensions: ['srt', 'ass', 'ssa', 'vtt', 'sub']),
-    ]);
+    final f = await openFile(acceptedTypeGroups: pickTypes('Subtitles', const ['srt', 'ass', 'ssa', 'vtt', 'sub']) ?? const []);
     if (f == null) return;
     final name = f.name.replaceAll(RegExp(r'\.[^.]+$'), '');
     await player.setSubtitleTrack(SubtitleTrack.uri(Uri.file(f.path).toString(), title: name));

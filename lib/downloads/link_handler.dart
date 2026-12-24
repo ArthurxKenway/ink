@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/services.dart';
+import '../platform/android_native.dart';
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
 import 'link_handler_io.dart' if (dart.library.js_interop) 'link_handler_web.dart';
@@ -54,6 +55,12 @@ class _LinkHandlerSettingsState extends State<LinkHandlerSettings> {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
+    if (onAndroid) {
+      return Text(
+        'Tap a magnet link or a .torrent file anywhere on your phone and pick Ink to download it here.',
+        style: InkType.caption(p.inkFaint).copyWith(height: 1.4),
+      );
+    }
     if (!linkHandlerSupported) return const SizedBox.shrink();
     final s = status;
     final on = s != null && (s.ink || s.magnet);

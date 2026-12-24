@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../platform/form_factor.dart';
 import '../core/extensions.dart';
 import '../core/models.dart';
 import '../core/services.dart';
@@ -55,7 +56,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
           children: [
             PageHeader(
               title: 'Browse',
-              trailing: Row(children: [
+              trailing: _Tools(children: [
                 Segmented<MediaKind>(
                   items: {for (final k in MediaKind.values) k: k.label},
                   value: kind,
@@ -110,6 +111,18 @@ class _BrowseScreenState extends State<BrowseScreen> {
   }
 }
 
+/// The kinds and the search: side by side, or under each other on a phone.
+class _Tools extends HeaderTools {
+  const _Tools({required super.children});
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.sizeOf(context).width < 720
+      ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final c in children) c is SizedBox ? const SizedBox(height: Gap.md) : c is InkSearchField ? Row(children: [Expanded(child: c)]) : c,
+        ])
+      : super.build(context);
+}
+
 class _BridgeBanner extends StatelessWidget {
   const _BridgeBanner({required this.state, this.message});
   final BridgeState state;
@@ -121,7 +134,7 @@ class _BridgeBanner extends StatelessWidget {
     // Stopped is normal: it starts by itself when an anime source needs it.
     if (state == BridgeState.running || state == BridgeState.stopped) return const SizedBox.shrink();
     final (String title, String body) = switch (state) {
-      BridgeState.unsupported => ('Anime sources need the desktop app', 'Aniyomi extensions run in ink-bridge, which this preview build can’t start.'),
+      BridgeState.unsupported => ('These sources need the Ink app', 'Aniyomi extensions run in ink-bridge, which this preview build can’t start.'),
       BridgeState.notConfigured => ('ink-bridge isn’t set up', message ?? 'Point Ink at Java and ink-bridge.jar in Settings.'),
       BridgeState.starting => ('Starting ink-bridge…', 'Aniyomi extensions will appear in a moment.'),
       BridgeState.failed => ('ink-bridge failed to start', message ?? ''),
@@ -272,8 +285,8 @@ class _SourceRow extends StatelessWidget {
                   ],
                 ),
               ),
-              if (h) ...[
-                InkButton(label: 'Popular', dense: true, style: InkButtonStyle.ghost, onPressed: () => _open(context, false)),
+              if (h || touchUi) ...[
+                if (!touchUi) InkButton(label: 'Popular', dense: true, style: InkButtonStyle.ghost, onPressed: () => _open(context, false)),
                 if (source.supportsLatest)
                   InkButton(label: 'Latest', dense: true, style: InkButtonStyle.ghost, onPressed: () => _open(context, true)),
                 Builder(

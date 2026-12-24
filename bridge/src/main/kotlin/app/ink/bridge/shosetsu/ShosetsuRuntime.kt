@@ -79,7 +79,7 @@ class ShosetsuRuntime(
         globals.set("require", requireFn)
 
         globals.set("_ink_toTable", fn { a -> toTable(a.arg1()) })
-        globals.set("_ink_urlEncode", fn { a -> LuaValue.valueOf(URLEncoder.encode(a.checkjstring(1), StandardCharsets.UTF_8)) })
+        globals.set("_ink_urlEncode", fn { a -> LuaValue.valueOf(URLEncoder.encode(a.checkjstring(1), "UTF-8")) })
         globals.set("_ink_log", fn { a -> System.err.println("[shosetsu:$label] ${a.optjstring(1, "")}"); LuaValue.NIL })
 
         // --- requests

@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import '../core/store.dart';
+import '../platform/android_native.dart';
 import '../platform/platform.dart';
 import 'game.dart';
 import 'scan.dart';
@@ -145,7 +147,32 @@ class Games extends ChangeNotifier {
     _watch(g);
   }
 
+  AppLifecycleListener? _away;
+
+  /// Android doesn't let Ink see what other apps are doing, so a game counts as played
+  /// from when Ink goes to the background until you come back (up to four hours).
+  void _watchAway(Game g) {
+    _away?.dispose();
+    running = g;
+    notifyListeners();
+    DateTime? left;
+    _away = AppLifecycleListener(
+      onPause: () => left ??= DateTime.now(),
+      onResume: () {
+        final from = left;
+        if (from == null) return;
+        _away?.dispose();
+        _away = null;
+        running = null;
+        g.playMinutes += DateTime.now().difference(from).inMinutes.clamp(0, 240);
+        g.lastPlayed = DateTime.now();
+        _save();
+      },
+    );
+  }
+
   void _watch(Game g) {
+    if (onAndroid) return _watchAway(g);
     _poll?.cancel();
     running = g;
     notifyListeners();
@@ -218,8 +245,10 @@ class Games extends ChangeNotifier {
       if (!r.ok) return;
       final items = List<Map<String, dynamic>>.from((r.json() as Map)['items'] ?? const []);
       final want = normalizeGameName(g.name);
+      // Phone games often share a word with an unrelated PC game: only the same name counts.
+      final phone = g.source == GameSource.android;
       final hit = items.where((i) => normalizeGameName('${i['name']}') == want).firstOrNull ??
-          items.where((i) => normalizeGameName('${i['name']}').startsWith(want) || want.startsWith(normalizeGameName('${i['name']}'))).firstOrNull;
+          (phone ? const <Map<String, dynamic>>[] : items).where((i) => normalizeGameName('${i['name']}').startsWith(want) || want.startsWith(normalizeGameName('${i['name']}'))).firstOrNull;
       id = (hit?['id'] as num?)?.toInt();
       if (id == null) return;
       g.steamAppId = id;
@@ -234,6 +263,7 @@ class Games extends ChangeNotifier {
     g.released ??= (d['release_date'] as Map?)?['date'] as String?;
     g.header ??= d['header_image'] as String?;
     g.hero ??= d['background_raw'] as String? ?? '$_cdn/$id/library_hero.jpg';
+    if (g.source == GameSource.android) g.cover = null; // its icon, until now
     g.cover ??= '$_cdn/$id/library_600x900_2x.jpg';
     g.logo ??= '$_cdn/$id/logo.png';
   }
@@ -282,6 +312,7 @@ class Games extends ChangeNotifier {
   @override
   void dispose() {
     _poll?.cancel();
+    _away?.dispose();
     super.dispose();
   }
 }

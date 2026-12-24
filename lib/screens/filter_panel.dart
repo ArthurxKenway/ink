@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../platform/form_factor.dart';
 import '../sources/filters.dart';
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
@@ -64,11 +65,16 @@ class _FilterPanelState extends State<_FilterPanel> {
   Widget build(BuildContext context) {
     final p = context.ink;
     final active = activeFilterCount(widget.working, widget.defaults);
+    final media = MediaQuery.of(context);
+    final tight = media.size.height - media.viewInsets.bottom < 340;
+    final side = isCompact(context) ? 20.0 : 32.0;
     return Material(
       type: MaterialType.transparency,
       child: Container(
         width: 440,
         height: double.infinity,
+        // Clear of a phone's status and navigation bars, and of its keyboard.
+        padding: EdgeInsets.only(top: media.padding.top, right: media.padding.right, bottom: media.viewInsets.bottom > 0 ? media.viewInsets.bottom : media.padding.bottom),
         decoration: BoxDecoration(
           color: p.canvas,
           boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .6), blurRadius: 40)],
@@ -93,8 +99,9 @@ class _FilterPanelState extends State<_FilterPanel> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(32, 34, 20, 0),
+              // Little room (a phone on its side with the keyboard up): only the controls.
+              if (!tight) Padding(
+                padding: EdgeInsets.fromLTRB(side, 34, side - 12, 0),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -109,9 +116,9 @@ class _FilterPanelState extends State<_FilterPanel> {
                   InkIconButton(icon: Icons.close_rounded, tooltip: 'Close (Esc)', onPressed: () => Navigator.of(context).pop()),
                 ]),
               ),
-              const SizedBox(height: 18),
+              SizedBox(height: tight ? 10 : 18),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
+                padding: EdgeInsets.symmetric(horizontal: side),
                 child: InkSearchField(
                   hint: 'Search filters, genres, options',
                   width: double.infinity,
@@ -120,12 +127,12 @@ class _FilterPanelState extends State<_FilterPanel> {
               ),
               if (!widget.appliesToSearch)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(32, 14, 32, 0),
+                  padding: EdgeInsets.fromLTRB(side, 14, side, 0),
                   child: Text('This source can filter its catalogue but not a search; a search ignores them.', style: InkType.caption(p.inkFaint)),
                 ),
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(32, 18, 32, 24),
+                  padding: EdgeInsets.fromLTRB(side, 18, side, 24),
                   children: [
                     for (final f in widget.working)
                       if (filterMatches(f, _q)) _FilterControl(filter: f, onChanged: _changed, query: _q),
@@ -138,7 +145,7 @@ class _FilterPanelState extends State<_FilterPanel> {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.fromLTRB(26, 14, 26, 22),
+                padding: EdgeInsets.fromLTRB(26, tight ? 6 : 14, 26, tight ? 8 : 22),
                 decoration: BoxDecoration(border: Border(top: BorderSide(color: Colors.white.withValues(alpha: .08)))),
                 child: Row(children: [
                   InkButton(label: 'Reset', style: InkButtonStyle.ghost, onPressed: active == 0 ? null : _reset),
@@ -270,7 +277,7 @@ class _FilterControl extends StatelessWidget {
           if (hasTri && !narrow)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Text('Click once to include, twice to exclude.', style: InkType.caption(p.inkFaint)),
+              child: Text(touchUi ? 'Tap once to include, twice to exclude.' : 'Click once to include, twice to exclude.', style: InkType.caption(p.inkFaint)),
             ),
           if (chips.isNotEmpty)
             Wrap(spacing: 6, runSpacing: 8, children: [

@@ -94,7 +94,7 @@ class BridgeServer(
             val err = toBridgeError(t)
             if (err.status >= 500) {
                 System.err.println("[ink-bridge] ${ex.requestMethod} ${ex.requestURI.path} -> ${err.kind}: ${err.message}")
-                if (System.getenv("INK_BRIDGE_VERBOSE") != null) t.printStackTrace()
+                if (BridgeEnv["INK_BRIDGE_VERBOSE"] != null) t.printStackTrace()
             }
             send(
                 ex,
@@ -131,15 +131,16 @@ class BridgeServer(
 
     private fun query(ex: HttpExchange): Map<String, String> =
         ex.requestURI.rawQuery?.split('&')?.filter { it.isNotEmpty() }?.associate {
+        // By name: the Charset versions of these need Android 13.
             val k = it.substringBefore('=')
             val v = it.substringAfter('=', "")
-            URLDecoder.decode(k, StandardCharsets.UTF_8) to URLDecoder.decode(v, StandardCharsets.UTF_8)
+            URLDecoder.decode(k, "UTF-8") to URLDecoder.decode(v, "UTF-8")
         } ?: emptyMap()
 
     private fun route(ex: HttpExchange): JsonElement {
         val method = ex.requestMethod.uppercase()
         val parts = ex.requestURI.path.trim('/').split('/').filter { it.isNotEmpty() }
-            .map { URLDecoder.decode(it, StandardCharsets.UTF_8) }
+            .map { URLDecoder.decode(it, "UTF-8") }
 
         return when {
             parts == listOf("health") && method == "GET" -> buildJsonObject {
