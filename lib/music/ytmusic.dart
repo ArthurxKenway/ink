@@ -129,6 +129,13 @@ class YtMusic {
   /// An artist's page, by their channel id.
   Future<YtmArtist> artist(String id) async => ytmArtistPage(await _call('browse', {'browseId': id}), id);
 
+  /// One song, with its artist, album, length and cover.
+  Future<Track?> song(String id) async => ytmQueue(await _call('next', {'videoId': id, 'isAudioOnly': true})).where((t) => t.id == id).firstOrNull;
+
+  /// Songs like [id], which comes first.
+  Future<List<Track>> radio(String id) async =>
+      ytmQueue(await _call('next', {'videoId': id, 'playlistId': 'RDAMVM$id', 'params': 'wAEB', 'isAudioOnly': true}));
+
   /// An album ("MPREb_…") or playlist ("VL…"), with all its songs.
   Future<TrackList> list(String id, {int pages = 10}) async {
     final browseId = id.startsWith('MPREb') || id.startsWith('VL') || id.startsWith('FE') ? id : 'VL$id';
@@ -407,6 +414,34 @@ YtmPage ytmSearchPage(Map<String, dynamic> j) {
   final cmd = _find(j, 'continuationCommand').map((c) => c['token']).whereType<String>().firstOrNull;
   page.more = c ?? (cmd == null ? null : 'c:$cmd');
   return page;
+}
+
+/// The songs of a "next up" list.
+List<Track> ytmQueue(Map<String, dynamic> j) {
+  _learnArtists(j);
+  final out = <Track>[];
+  final contents = _find(j, 'playlistPanelRenderer').firstOrNull?['contents'];
+  for (final c in contents is List ? contents : const []) {
+    // A song that also has a video comes as a pair; the first is the one meant.
+    final r = _map(c, ['playlistPanelVideoRenderer']) ?? _map(c, ['playlistPanelVideoWrapperRenderer', 'primaryRenderer', 'playlistPanelVideoRenderer']);
+    final id = r?['videoId'];
+    if (r == null || id is! String) continue;
+    final meta = _Meta(_runList(r['longBylineText']));
+    final type = _videoType(r['navigationEndpoint']);
+    out.add(Track(
+      id: id,
+      title: _text(r['title']),
+      artist: meta.artists.join(', '),
+      album: meta.album,
+      albumId: meta.albumId,
+      duration: parseClock(_text(r['lengthText'])),
+      year: int.tryParse(meta.year ?? ''),
+      art: _thumb({'thumbnail': r['thumbnail']}),
+    )
+      ..explicit = _explicit(r)
+      ..video = type != null && type != 'MUSIC_VIDEO_TYPE_ATV');
+  }
+  return out;
 }
 
 List<String> ytmSuggestions(Map<String, dynamic> j) => [

@@ -1,14 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/services.dart';
 import '../games/games.dart';
 import '../games/scan.dart' show openFolder;
+import '../platform/android_native.dart' show onAndroid;
 import '../platform/form_factor.dart';
 import '../theme/ink_theme.dart';
 import '../ui/art.dart';
 import '../ui/primitives.dart';
 import 'game_look.dart';
+import 'pc_games.dart';
 
 /// One game: its art across the top, Play, your playtime and your list.
 class GameScreen extends StatelessWidget {
@@ -38,7 +42,16 @@ class GameScreen extends StatelessWidget {
         final running = App.games.running?.id == g.id;
         void edit(void Function(Game g) f) => App.games.edit(g, f);
 
+        final pc = g.source == GameSource.pc;
+        if (App.games.pcTrouble?.id == g.id) {
+          App.games.pcTrouble = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (context.mounted) showPcTrouble(context, g);
+          });
+        }
+
         Future<void> play() async {
+          if (pc && onAndroid) return playPcGame(context, g);
           try {
             await App.games.play(g);
             if (context.mounted) toast(context, 'Starting ${g.title}…');
@@ -125,7 +138,8 @@ class GameScreen extends StatelessWidget {
             Padding(
               padding: EdgeInsets.fromLTRB(Gap.page, 8, Gap.page, 0),
               child: Wrap(spacing: 36, runSpacing: 18, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                _PlayButton(color: g.accent == null ? null : Color(g.accent!), running: running, enabled: g.installed || g.exe != null || g.launchUri != null, onPressed: play),
+                _PlayButton(playing: pc && onAndroid ? 'Back to the game' : 'Playing', color: g.accent == null ? null : Color(g.accent!), running: running, enabled: g.installed || g.exe != null || g.launchUri != null, onPressed: play),
+                if (pc && onAndroid) InkButton(label: 'How it runs', icon: Icons.tune_rounded, large: true, onPressed: () => showPcSettings(context, g)),
                 for (final (k, v) in stats)
                   Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text(k, style: InkType.label(p.inkFaint).copyWith(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.2)),
@@ -151,7 +165,10 @@ class GameScreen extends StatelessWidget {
             Padding(
               padding: EdgeInsets.fromLTRB(Gap.page, 28, Gap.page, 40),
               child: Wrap(spacing: 10, runSpacing: 10, children: [
-                if (g.installDir != null)
+                if (pc && onAndroid) ...[
+                  if (running) InkButton(label: 'Close the game', icon: Icons.stop_rounded, onPressed: App.games.stopPc),
+                ],
+                if (g.installDir != null && !pc)
                   InkButton(label: 'Open folder', icon: Icons.folder_open_rounded, onPressed: () => openFolder(g.installDir!)),
                 if (g.steamAppId != null)
                   InkButton(
@@ -160,13 +177,20 @@ class GameScreen extends StatelessWidget {
                     onPressed: () => launchUrl(Uri.parse('https://store.steampowered.com/app/${g.steamAppId}')),
                   ),
                 InkButton(
-                  label: g.source == GameSource.manual ? 'Remove from Ink' : 'Hide from Ink',
-                  icon: g.source == GameSource.manual ? Icons.delete_outline_rounded : Icons.visibility_off_outlined,
+                  label: g.addedByYou ? 'Remove from Ink' : 'Hide from Ink',
+                  icon: g.addedByYou ? Icons.delete_outline_rounded : Icons.visibility_off_outlined,
                   style: InkButtonStyle.danger,
-                  onPressed: () {
+                  onPressed: () async {
+                    if (pc && onAndroid) {
+                      if (await removePcGame(context, g) && context.mounted) {
+                        unawaited(Navigator.of(context).maybePop());
+                        toast(context, 'Removed “${g.title}”');
+                      }
+                      return;
+                    }
                     App.games.remove(g);
-                    Navigator.of(context).maybePop();
-                    toast(context, g.source == GameSource.manual ? 'Removed “${g.title}”' : 'Hid “${g.title}”', action: 'Undo', onAction: () => App.games.add(g));
+                    unawaited(Navigator.of(context).maybePop());
+                    toast(context, g.addedByYou ? 'Removed “${g.title}”' : 'Hid “${g.title}”', action: 'Undo', onAction: () => App.games.add(g));
                   },
                 ),
               ]),
@@ -179,8 +203,9 @@ class GameScreen extends StatelessWidget {
 }
 
 class _PlayButton extends StatelessWidget {
-  const _PlayButton({this.color, required this.running, required this.enabled, required this.onPressed});
+  const _PlayButton({this.color, this.playing = 'Playing', required this.running, required this.enabled, required this.onPressed});
   final Color? color;
+  final String playing;
   final bool running;
   final bool enabled;
   final VoidCallback onPressed;
@@ -211,7 +236,7 @@ class _PlayButton extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(running ? Icons.sports_esports_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 28),
             const SizedBox(width: 10),
-            Text(running ? 'Playing' : (enabled ? 'Play' : 'Not installed'),
+            Text(running ? playing : (enabled ? 'Play' : 'Not installed'),
                 style: InkType.label(Colors.white).copyWith(fontSize: 19, fontWeight: FontWeight.w800)),
           ]),
         ),

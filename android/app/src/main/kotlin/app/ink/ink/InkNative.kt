@@ -66,7 +66,7 @@ object InkNative {
         main.post { channel?.invokeMethod(method, args) }
     }
 
-    private fun background(result: MethodChannel.Result, f: () -> Any?) {
+    fun background(result: MethodChannel.Result, f: () -> Any?) {
         work.execute {
             try {
                 val r = f()
@@ -144,7 +144,8 @@ object InkNative {
                 "games" -> background(result) { games(File(call.arguments as String)) }
                 "launch" -> result.success(launch(call.arguments as String))
 
-                else -> if (call.method.startsWith("web")) WebTabs.handle(call, result) else result.notImplemented()
+                else -> if (call.method.startsWith("pc")) PcGames.handle(app, call, result)
+                else if (call.method.startsWith("web")) WebTabs.handle(call, result) else result.notImplemented()
             }
         } catch (t: Throwable) {
             result.error("failed", t.message ?: t.javaClass.simpleName, null)
@@ -184,6 +185,7 @@ object InkNative {
     private val activityResults = HashMap<Int, (Int, Intent?) -> Unit>()
 
     private fun allow(what: String, result: MethodChannel.Result) {
+        if (what == "allFiles") return allFiles(result)
         val permission = when (what) {
             "notifications" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
             "music" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -196,6 +198,21 @@ object InkNative {
         val code = nextCode++
         permissionResults[code] = result
         a.requestPermissions(arrayOf(permission), code)
+    }
+
+    /** Android 11 and later have a settings page for this instead of a question. */
+    private fun allFiles(result: MethodChannel.Result) {
+        if (PcGames.mayReadFiles(app)) return result.success(true)
+        if (Build.VERSION.SDK_INT < 30) {
+            val a = activity ?: return result.success(false)
+            val code = nextCode++
+            permissionResults[code] = result
+            return a.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), code)
+        }
+        val back = { _: Int, _: Intent? -> result.success(PcGames.mayReadFiles(app)) }
+        val shown = forResult(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${app.packageName}")), back) ||
+            forResult(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), back)
+        if (!shown) result.success(false)
     }
 
     fun permissionResult(code: Int, grants: IntArray): Boolean {
@@ -250,7 +267,7 @@ object InkNative {
 
     private fun shared(f: File): Uri = FileProvider.getUriForFile(app, "${app.packageName}.files", f)
 
-    private fun start(intent: Intent): Boolean = try {
+    fun start(intent: Intent): Boolean = try {
         (activity ?: app).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     } catch (_: ActivityNotFoundException) {

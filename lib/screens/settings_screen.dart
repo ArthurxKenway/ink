@@ -19,11 +19,12 @@ import '../core/models.dart';
 import '../core/services.dart';
 import '../core/store.dart';
 import '../ln/shosetsu.dart';
+import '../music/music_widgets.dart' show MusicNav;
 import '../platform/platform.dart';
 import 'onboarding_screen.dart' show cleanName;
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
-import '../ui/shell.dart' show restartToUpdate;
+import '../ui/shell.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -32,14 +33,22 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([App.settings, App.extensions]),
-      builder: (context, _) => ListView(
-        padding: EdgeInsets.only(bottom: Gap.page * 2),
+      builder: (context, _) {
+        final sections = _sections();
+        // On a phone it would all be one very long page: list the parts instead, each on its own page.
+        if (MediaQuery.sizeOf(context).width < 720) return _Index(sections: sections);
+        return ListView(
+          padding: EdgeInsets.only(bottom: Gap.page * 2),
+          children: [const PageHeader(title: 'Settings'), SizedBox(height: Gap.lg), ...sections],
+        );
+      },
+    );
+  }
+
+  static List<_Section> _sections() => [
         // Not const: the sections read App.settings directly, so they must rebuild
         // when it notifies. A const list would be reused as-is and never redraw.
         // ignore: prefer_const_literals_to_create_immutables
-        children: [
-          const PageHeader(title: 'Settings'),
-          SizedBox(height: Gap.lg),
           const _Section(title: 'You', child: _You()),
           if (!kIsWeb)
             const _Section(
@@ -103,10 +112,108 @@ class SettingsScreen extends StatelessWidget {
           ),
           _Section(title: 'Updates', child: const _Updates()),
           _Section(title: 'About', child: _About()),
-        ],
+        ];
+}
+
+/// Opens Settings at one of its parts.
+void openSettingsSection(BuildContext context, String title) {
+  final shell = AppShell.of(context)..go(Destination.settings);
+  if (MediaQuery.sizeOf(context).width >= 720) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) => shell.push(SettingsSectionPage(title: title)));
+}
+
+const _about = <String, (IconData, String)>{
+  'You': (Icons.person_rounded, 'Your name and the welcome screens'),
+  'Your data': (Icons.save_rounded, 'Backups, restore, MyAnimeList'),
+  'Appearance': (Icons.palette_rounded, 'How Ink looks and moves'),
+  'Novel extensions': (Icons.menu_book_rounded, 'LNReader, IReader and Shosetsu'),
+  'Anime extensions': (Icons.live_tv_rounded, 'Aniyomi and Cloudstream'),
+  'Manga extensions': (Icons.auto_stories_rounded, 'Mihon and its forks'),
+  'Stremio addons': (Icons.extension_rounded, 'For Movies & TV, and debrid'),
+  'Downloads': (Icons.download_rounded, 'Folder, links and site rules'),
+  'Web': (Icons.shield_rounded, 'Ad blocking'),
+  'News sources': (Icons.newspaper_rounded, 'The sites News follows'),
+  'Content': (Icons.translate_rounded, 'Languages and 18+ extensions'),
+  'Network': (Icons.vpn_lock_rounded, 'Private DNS and blocked sites'),
+  'Updates': (Icons.system_update_rounded, 'New versions of Ink'),
+  'About': (Icons.info_rounded, 'Version and data folder'),
+};
+
+/// The parts of Settings, by name.
+class _Index extends StatelessWidget {
+  const _Index({required this.sections});
+  final List<_Section> sections;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ink;
+    Widget row(IconData icon, String title, String about, VoidCallback onTap) => Hover(
+          onTap: onTap,
+          ring: 12,
+          cursor: SystemMouseCursors.click,
+          builder: (context, h) => GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(color: h ? p.raised : null, borderRadius: BorderRadius.circular(12)),
+              child: Row(children: [
+                Icon(icon, size: 22, color: p.seal),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: InkType.label(p.ink).copyWith(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(about, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.caption(p.inkMuted)),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, size: 20, color: p.inkMuted),
+              ]),
+            ),
+          ),
+        );
+    return ListView(padding: EdgeInsets.only(bottom: Gap.page), children: [
+      const PageHeader(title: 'Settings'),
+      const SizedBox(height: Gap.md),
+      Padding(
+        padding: EdgeInsets.symmetric(horizontal: Gap.page - 12 < 0 ? 0 : Gap.page - 12),
+        child: Column(children: [
+          for (final s in sections)
+            row(_about[s.title]?.$1 ?? Icons.settings_rounded, s.title, _about[s.title]?.$2 ?? '', () => AppShell.of(context).push(SettingsSectionPage(title: s.title))),
+          if (Destination.shown.contains(Destination.music))
+            row(Icons.library_music_rounded, 'Music', 'Quality, equalizer, crossfade, lyrics', () {
+              AppShell.of(context).go(Destination.music);
+              WidgetsBinding.instance.addPostFrameCallback((_) => MusicNav.settings?.call());
+            }),
+        ]),
       ),
-    );
+    ]);
   }
+}
+
+/// One part of Settings on a page of its own (phones).
+class SettingsSectionPage extends StatelessWidget {
+  const SettingsSectionPage({super.key, required this.title});
+  final String title;
+
+  static List<String> get titles => [for (final s in SettingsScreen._sections()) s.title];
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([App.settings, App.extensions]),
+        builder: (context, _) {
+          final s = SettingsScreen._sections().where((s) => s.title == title).firstOrNull;
+          return ListView(padding: EdgeInsets.only(bottom: Gap.page * 2), children: [
+            PageHeader(title: title, onBack: () => Navigator.of(context).maybePop()),
+            if (s?.description != null)
+              Padding(
+                padding: EdgeInsets.fromLTRB(Gap.page, Gap.sm, Gap.page, 0),
+                child: Text(s!.description!, style: InkType.caption(context.ink.inkMuted).copyWith(height: 1.5)),
+              ),
+            Padding(padding: EdgeInsets.fromLTRB(Gap.page, Gap.lg, Gap.page, 0), child: s?.child),
+          ]);
+        },
+      );
 }
 
 class _Section extends StatelessWidget {

@@ -7,6 +7,7 @@ import '../platform/android_native.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../games/scan.dart' show pickGameExe;
+import '../screens/pc_games.dart' show addPcGame;
 import '../theme/ink_theme.dart';
 import '../ui/primitives.dart';
 import '../platform/platform.dart';
@@ -186,6 +187,7 @@ class DownloadRow extends StatelessWidget {
   }
 
   Future<void> _addToGames(BuildContext context) async {
+    if (onAndroid) return addPcGame(context, start: item.dir);
     final g = await pickGameExe(initialDirectory: item.mainPath ?? item.dir);
     if (g == null) return;
     App.games.add(g);
@@ -211,7 +213,7 @@ class DownloadRow extends StatelessWidget {
           size: 32,
           onPressed: () => openDownloadPath(onAndroid ? i.mainPath! : (i.dir ?? i.mainPath!)),
         ),
-        if (!onAndroid && gamesLike(i)) InkIconButton(icon: Icons.sports_esports_rounded, tooltip: 'Add to Games', size: 32, onPressed: () => _addToGames(context)),
+        if (gamesLike(i) && (!onAndroid || App.games.pc.installed)) InkIconButton(icon: Icons.sports_esports_rounded, tooltip: 'Add to Games', size: 32, onPressed: () => _addToGames(context)),
       ],
       InkIconButton(
         icon: i.running || i.status == DownloadStatus.paused ? Icons.close_rounded : Icons.playlist_remove_rounded,

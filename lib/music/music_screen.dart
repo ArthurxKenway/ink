@@ -383,7 +383,7 @@ class _MusicScreenState extends State<MusicScreen> {
   Widget _body() {
     return switch (_page) {
       _LibraryPage() => _sidebar(),
-      _HomePage() => _Home(onSearch: _search, onSpecial: (w) => _go(w == 'downloads' ? const _DownloadsPage() : _SpecialPage(w)), onHistory: () => _go(const _HistoryPage())),
+      _HomePage() => _Home(onSearch: _search, onSpecial: (w) => _go(w == 'downloads' ? const _DownloadsPage() : _SpecialPage(w)), onHistory: () => _go(const _HistoryPage()), onPage: _go),
       _ExplorePage() => _Explore(onPlaylists: (q) => _search(q, only: MusicFilter.playlists), onSearch: _search),
       _ReplayPage() => const _Replay(),
       _LocalPage() => const _LocalMusic(),
@@ -503,10 +503,12 @@ class _NavBar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gap.lg, Gap.md, Gap.lg, Gap.xs),
       child: Row(children: [
-        InkIconButton(icon: Icons.chevron_left_rounded, tooltip: 'Go back', size: 32, onPressed: canBack ? onBack : null),
-        const SizedBox(width: Gap.xs),
+        if (canBack || !isCompact(context)) ...[
+          InkIconButton(icon: Icons.chevron_left_rounded, tooltip: 'Go back', size: isCompact(context) ? 40 : 32, onPressed: canBack ? onBack : null),
+          const SizedBox(width: Gap.xs),
+        ],
         if (!isCompact(context)) InkIconButton(icon: Icons.chevron_right_rounded, tooltip: 'Go forward', size: 32, onPressed: canForward ? onForward : null),
-        const SizedBox(width: Gap.md),
+        if (!isCompact(context)) const SizedBox(width: Gap.md),
         Flexible(
           child: RawAutocomplete<String>(
             textEditingController: query,
@@ -976,30 +978,90 @@ class _LibraryRow extends StatelessWidget {
 }
 
 /// On a narrow window: a row of pills across the top instead of the sidebar.
+/// Music's pages on a phone: the main four, and the rest named under More, all in
+/// view at once.
 class _CompactTabs extends StatelessWidget {
   const _CompactTabs({required this.page, required this.onSelect});
   final MusicPage page;
   final ValueChanged<MusicPage> onSelect;
+
+  static List<(IconData, String, String, MusicPage)> get _more => [
+        (Icons.favorite_rounded, 'Liked Songs', songCount(App.music.liked.length), const _SpecialPage('liked')),
+        (Icons.download_done_rounded, 'Downloads', 'Songs that play without a connection', const _DownloadsPage()),
+        if (App.music.localSupported) (Icons.folder_special_rounded, 'Local Music', 'Music files on this device', const _LocalPage()),
+        (Icons.queue_music_rounded, 'Queue', 'What plays next', const _QueuePage()),
+        (Icons.lyrics_rounded, 'Lyrics', 'Words for the song that’s playing', const _LyricsPage()),
+        (Icons.history_rounded, 'Recently played', 'Every song you’ve listened to', const _HistoryPage()),
+        (Icons.insights_rounded, 'Replay', 'Your listening, week by week', const _ReplayPage()),
+        (Icons.tune_rounded, 'Music settings', 'Quality, equalizer, crossfade, lyrics', const _SettingsPage()),
+      ];
+
+  bool _isMore() => switch (page) {
+        _SpecialPage() || _DownloadsPage() || _LocalPage() || _QueuePage() || _LyricsPage() || _HistoryPage() || _ReplayPage() || _SettingsPage() => true,
+        _ => false,
+      };
+
+  Future<void> _open(BuildContext context) async {
+    final p = context.ink;
+    final to = await showModalBottomSheet<MusicPage>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: p.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final (icon, label, about, to) in _more)
+              ListTile(
+                leading: Icon(icon, color: p.seal),
+                title: Text(label, style: InkType.label(p.ink).copyWith(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                subtitle: Text(about, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.caption(p.inkMuted)),
+                onTap: () => Navigator.of(context).pop(to),
+              ),
+            const SizedBox(height: 8),
+          ]),
+        ),
+      ),
+    );
+    if (to != null) onSelect(to);
+  }
+
   @override
   Widget build(BuildContext context) {
-    Widget tab(String label, bool on, MusicPage to) => Padding(
-          padding: const EdgeInsets.only(right: Gap.sm),
-          child: MusicChip(label: label, on: on, onTap: () => onSelect(to)),
+    final p = context.ink;
+    Widget tab(String label, bool on, VoidCallback onTap, {bool menu = false}) => Expanded(
+          child: Hover(
+            onTap: onTap,
+            ring: 16,
+            cursor: SystemMouseCursors.click,
+            builder: (context, h) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
+              child: Container(
+                height: 34,
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: on ? p.ink : p.raised, borderRadius: BorderRadius.circular(17)),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(label, style: InkType.label(on ? p.canvas : p.ink).copyWith(fontSize: 13)),
+                    if (menu) Icon(Icons.expand_more_rounded, size: 17, color: on ? p.canvas : p.ink),
+                  ]),
+                ),
+              ),
+            ),
+          ),
         );
-    return SizedBox(
-      height: 46,
-      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(Gap.lg, Gap.sm, Gap.lg, Gap.sm), children: [
-        tab('Home', page is _HomePage, const _HomePage()),
-        tab('Your Library', page is _LibraryPage, const _LibraryPage()),
-        tab('Search', page is _SearchPage, const _SearchPage()),
-        tab('Explore', page is _ExplorePage, const _ExplorePage()),
-        tab('Liked Songs', (page is _SpecialPage && (page as _SpecialPage).which == 'liked'), const _SpecialPage('liked')),
-        tab('Replay', page is _ReplayPage, const _ReplayPage()),
-        if (App.music.localSupported) tab('Local Music', page is _LocalPage, const _LocalPage()),
-        tab('Downloads', page is _DownloadsPage, const _DownloadsPage()),
-        tab('Queue', page is _QueuePage, const _QueuePage()),
-        tab('Lyrics', page is _LyricsPage, const _LyricsPage()),
-        tab('Settings', page is _SettingsPage, const _SettingsPage()),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      child: Row(children: [
+        tab('Home', page is _HomePage, () => onSelect(const _HomePage())),
+        tab('Search', page is _SearchPage, () => onSelect(const _SearchPage())),
+        tab('Explore', page is _ExplorePage, () => onSelect(const _ExplorePage())),
+        tab('Library', page is _LibraryPage, () => onSelect(const _LibraryPage())),
+        tab('More', _isMore(), () => _open(context), menu: true),
       ]),
     );
   }

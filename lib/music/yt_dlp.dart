@@ -138,13 +138,13 @@ class YtDlp {
   }
 
   /// Full details and a playable audio stream for each song, as each is found.
-  Stream<(Track, AudioStream?)> details(List<String> ids) async* {
+  Stream<(Track, AudioStream?)> details(List<String> ids, {String? format}) async* {
     if (ids.isEmpty) return;
     await for (final line in _lines([
       '-j',
       '--no-playlist',
       '-f',
-      format,
+      format ?? this.format,
       for (final id in ids) 'https://music.youtube.com/watch?v=$id',
     ])) {
       final j = _decode(line);
@@ -206,6 +206,10 @@ class YtDlp {
     }
   }
 }
+
+/// [format], but the audio in segments if there is any: YouTube sometimes sends only
+/// the start of a whole file.
+String segmentedFormat(String format) => 'bestaudio[protocol^=m3u8]/$format';
 
 /// yt-dlp's error output as something to show.
 InkException explainError(String stderr) {

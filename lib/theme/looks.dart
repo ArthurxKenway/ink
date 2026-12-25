@@ -138,7 +138,7 @@ class InkLooks {
       hairline: Color(0xFF252D3A),
       ink: Color(0xFFF3F5F8),
       inkMuted: Color(0xFFA3ADBB),
-      inkFaint: Color(0xFF677285),
+      inkFaint: Color(0xFF8792A6),
       seal: Color(0xFFFF5A36),
       sealSoft: Color(0x33FF5A36),
       danger: Color(0xFFFF5D5D),

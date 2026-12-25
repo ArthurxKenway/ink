@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:media_kit/media_kit.dart';
 
+import '../addons/engine/engine_process_io.dart' if (dart.library.js_interop) '../addons/engine/engine_process_web.dart' show writeTemp;
 import '../core/services.dart';
 
 /// What the music queue plays songs through. The app uses mpv (media_kit) with no
 /// video output; tests use a fake.
 abstract class AudioOut {
-  Future<void> open(String url, Map<String, String> headers);
+  /// [segments] is what [url] holds, when that's known already.
+  Future<void> open(String url, Map<String, String> headers, {String? segments});
   Future<void> play();
   Future<void> pause();
   Future<void> stop();
@@ -38,14 +40,18 @@ abstract class AudioOut {
 }
 
 class MpvAudioOut implements AudioOut {
+  static int _lists = 0;
+
   // Created on first use: an mpv instance costs memory, and most launches never play music.
   late final Player _p = Player(configuration: const PlayerConfiguration(vo: 'null', title: 'Ink', bufferSize: 8 * 1024 * 1024));
 
   @override
-  Future<void> open(String url, Map<String, String> headers) async {
+  Future<void> open(String url, Map<String, String> headers, {String? segments}) async {
     final native = _p.platform;
     if (!kIsWeb && native is NativePlayer) await (native as dynamic).setProperty('http-proxy', await App.mediaProxy(url));
-    await _p.open(Media(url, httpHeaders: headers), play: true);
+    // The player reads the list once, on opening, so a few names are enough.
+    final file = segments == null ? null : await writeTemp('ink-song-${_lists++ % 4}.m3u8', segments);
+    await _p.open(Media(file ?? url, httpHeaders: headers), play: true);
   }
 
   @override

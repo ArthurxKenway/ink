@@ -3,7 +3,8 @@ part of 'music_screen.dart';
 // ---------------------------------------------------------------------------- home
 
 class _Home extends StatelessWidget {
-  const _Home({required this.onSearch, required this.onSpecial, required this.onHistory});
+  const _Home({required this.onSearch, required this.onSpecial, required this.onHistory, required this.onPage});
+  final ValueChanged<MusicPage> onPage;
   final ValueChanged<String> onSearch;
   final ValueChanged<String> onSpecial;
   final VoidCallback onHistory;
@@ -21,8 +22,16 @@ class _Home extends StatelessWidget {
     final p = context.ink;
     final m = App.music;
     final lists = [...m.playlists, ...m.savedAlbums]..sort((a, b) => (b.played ?? b.saved).compareTo(a.played ?? a.saved));
+    final phone = isCompact(context);
+    Widget icon(IconData i, Color c) => ColoredBox(color: Color.lerp(c, Colors.black, .35)!, child: Icon(i, color: Colors.white, size: 24));
     final shortcuts = <Widget>[
       _Shortcut(art: const LikedArt(radius: 0), title: 'Liked Songs', onTap: () => onSpecial('liked'), onPlay: m.liked.isEmpty ? null : () => m.playList(m.liked, from: 'Liked Songs')),
+      // On a phone there's no sidebar to list these.
+      if (phone) ...[
+        _Shortcut(art: icon(Icons.download_done_rounded, const Color(0xFFD9573F)), title: 'Downloads', onTap: () => onPage(const _DownloadsPage())),
+        if (m.localSupported) _Shortcut(art: icon(Icons.folder_special_rounded, const Color(0xFF2F9AA8)), title: 'Local Music', onTap: () => onPage(const _LocalPage())),
+        _Shortcut(art: icon(Icons.insights_rounded, const Color(0xFF7A66D9)), title: 'Replay', onTap: () => onPage(const _ReplayPage())),
+      ],
       if (m.topTracks.length >= 5)
         _Shortcut(
           art: MusicArt(url: m.topTracks.first.art, radius: 0),
@@ -45,7 +54,7 @@ class _Home extends StatelessWidget {
       Text(_greeting(), style: InkType.heading(p.ink, size: 30).copyWith(fontWeight: FontWeight.w700)),
       const SizedBox(height: Gap.lg),
       LayoutBuilder(builder: (context, c) {
-        final cols = c.maxWidth > 900 ? 4 : (c.maxWidth > 560 ? 2 : 1);
+        final cols = c.maxWidth > 900 ? 4 : 2;
         final w = (c.maxWidth - (cols - 1) * Gap.md) / cols;
         return Wrap(spacing: Gap.md, runSpacing: Gap.md, children: [for (final s in shortcuts) SizedBox(width: w, child: s)]);
       }),
@@ -211,14 +220,15 @@ class _Shortcut extends StatelessWidget {
       builder: (context, h) => GestureDetector(
         onTap: onTap,
         child: Container(
-          height: 64,
+          height: isCompact(context) ? 54 : 64,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(color: h ? p.raised : p.raised.withValues(alpha: .6), borderRadius: BorderRadius.circular(6)),
           child: Row(children: [
-            SizedBox.square(dimension: 64, child: art),
-            const SizedBox(width: Gap.md),
+            SizedBox.square(dimension: isCompact(context) ? 54 : 64, child: art),
+            SizedBox(width: isCompact(context) ? 10 : Gap.md),
             Expanded(child: Text(title, style: InkType.label(p.ink).copyWith(fontWeight: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis)),
-            if (onPlay != null)
+            // Two to a row on a phone leaves no room for it; the page it opens has one.
+            if (onPlay != null && !isCompact(context))
               AnimatedOpacity(
                 opacity: h || touchUi ? 1 : 0,
                 duration: const Duration(milliseconds: 120),

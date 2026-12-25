@@ -13,6 +13,7 @@ import '../ln/ln_plugins.dart';
 import '../ln/ln_runtime.dart';
 import '../music/music_service.dart';
 import '../music/yt_dlp.dart';
+import '../music/yt_streams.dart';
 import '../music/ytmusic.dart';
 import '../music/yt_dlp_host.dart';
 import '../platform/android_native.dart';
@@ -87,6 +88,7 @@ class App {
       store,
       YtDlp(YtDlpHostImpl(), proxy: () => mediaProxy('https://www.youtube.com')),
       ytm: YtMusic.http(http),
+      streams: YtStreams.http(http),
       io: MusicIo(fetch: (u) async {
         final r = await http.get('$u');
         return r.status == 200 ? r.decode() : null;

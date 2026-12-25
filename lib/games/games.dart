@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
+import '../core/models.dart' show InkException;
 import '../core/store.dart';
 import '../platform/android_native.dart';
 import '../platform/platform.dart';
 import 'game.dart';
+import 'pc/pc_engine.dart';
+import 'pc/pc_files.dart' show fileExists;
 import 'scan.dart';
 
 export 'game.dart';
@@ -17,6 +20,12 @@ class Games extends ChangeNotifier {
   final Store _store;
   final InkHttpClient _http;
   final Map<String, Game> _games = {};
+
+  /// Runs Windows games on Android.
+  final PcEngine pc = PcEngine();
+
+  /// A PC game that stopped before you could play it, until its page has told you.
+  Game? pcTrouble;
 
   bool scanning = false;
   DateTime? lastScan;
@@ -38,6 +47,11 @@ class Games extends ChangeNotifier {
       }
     }
     if (supported) unawaited(scan());
+    if (onAndroid) {
+      unawaited(pc.refresh().catchError((Object _) {}));
+      unawaited(_checkPc());
+      _pcBack = AppLifecycleListener(onResume: _checkPc);
+    }
   }
 
   void _save() {
@@ -85,7 +99,11 @@ class Games extends ChangeNotifier {
         }
       }
       for (final g in _games.values) {
-        if (g.source != GameSource.manual && !ids.contains(g.id)) g.installed = false;
+        if (g.source == GameSource.pc) {
+          g.installed = fileExists(g.exe);
+        } else if (g.source != GameSource.manual && !ids.contains(g.id)) {
+          g.installed = false;
+        }
       }
       lastScan = DateTime.now();
       _save();
@@ -124,7 +142,7 @@ class Games extends ChangeNotifier {
   }
 
   void remove(Game g) {
-    if (g.source == GameSource.manual) {
+    if (g.addedByYou) {
       _games.remove(g.id);
     } else {
       // Scanned games would come back on the next scan, so hide them instead.
@@ -137,7 +155,13 @@ class Games extends ChangeNotifier {
 
   /// Starts a game and times it while a program from its folder is running.
   Future<void> play(Game g) async {
-    await launchGame(g);
+    if (g.source == GameSource.pc) {
+      if (!onAndroid) throw InkException('That game is on your phone.');
+      pcTrouble = null;
+      await pc.play(g);
+    } else {
+      await launchGame(g);
+    }
     g.lastPlayed = DateTime.now();
     if (g.status == null || g.status == GameStatus.backlog || g.status == GameStatus.wishlist) {
       g.status = GameStatus.playing;
@@ -171,7 +195,49 @@ class Games extends ChangeNotifier {
     );
   }
 
+  AppLifecycleListener? _pcBack;
+  final Map<String, Completer<void>> _pcClosing = {};
+
+  /// Completes when the PC program started as [id] has closed and you're back in Ink.
+  Future<void> pcClosed(String id) => (_pcClosing[id] ??= Completer<void>()).future;
+
+  /// Back in Ink: is the PC game still open, and if not, how long was it played?
+  Future<void> _checkPc() async {
+    try {
+      final now = await pc.check();
+      final last = now.last;
+      if (last != null) {
+        final g = _games[last.id];
+        if (g != null) {
+          g.playMinutes += (last.seconds / 60).round();
+          if (pcFailed(last)) pcTrouble = g;
+          _save();
+        }
+      }
+      if (now.running != null) {
+        running = _games[now.running];
+      } else if (running?.source == GameSource.pc) {
+        running = null;
+      }
+      if (last != null) _pcClosing.remove(last.id)?.complete();
+      notifyListeners();
+    } catch (_) {
+      // No engine on this device.
+    }
+  }
+
+  /// Closes the PC game that's open.
+  Future<void> stopPc() async {
+    await pc.stop();
+    await _checkPc();
+  }
+
   void _watch(Game g) {
+    if (g.source == GameSource.pc) {
+      // The game's screen keeps its own time; [_checkPc] collects it.
+      running = g;
+      return notifyListeners();
+    }
     if (onAndroid) return _watchAway(g);
     _poll?.cancel();
     running = g;
@@ -313,6 +379,8 @@ class Games extends ChangeNotifier {
   void dispose() {
     _poll?.cancel();
     _away?.dispose();
+    _pcBack?.dispose();
+    pc.dispose();
     super.dispose();
   }
 }

@@ -788,10 +788,11 @@ class PageHeader extends StatelessWidget {
               if (!narrow) ?trailing,
             ],
           ),
-          // On a phone the page's actions drop below the title and may scroll sideways.
+          // On a phone the page's actions drop below the title.
           if (narrow && trailing != null) ...[
             const SizedBox(height: Gap.md),
-            if (trailing is HeaderTools) trailing! else SingleChildScrollView(scrollDirection: Axis.horizontal, child: trailing),
+            // Buttons wrap instead, so none hides past the edge.
+            if (trailing is HeaderTools || trailing is Wrap) trailing! else SingleChildScrollView(scrollDirection: Axis.horizontal, child: trailing),
           ],
           if (bottom != null) ...[SizedBox(height: narrow ? 18 : 26), bottom!],
         ],

@@ -21,8 +21,18 @@ class MusicNav {
   static VoidCallback? lyrics;
   static VoidCallback? settings;
 
-  static void openArtist(String name) => artist?.call(name);
-  static void openList(TrackList l) => list?.call(l);
+  /// Shows the Music tab, and closes the full-screen player that covers it.
+  static VoidCallback? show, leavePlayer;
+
+  static void openArtist(String name) {
+    leavePlayer?.call();
+    artist?.call(name);
+  }
+
+  static void openList(TrackList l) {
+    leavePlayer?.call();
+    list?.call(l);
+  }
 }
 
 /// Whether the keyboard is in a text field (so Space types a space, not play/pause).

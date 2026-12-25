@@ -9,6 +9,7 @@ import '../ui/art.dart';
 import '../ui/primitives.dart';
 import '../ui/shell.dart';
 import 'game_screen.dart';
+import 'pc_games.dart';
 
 /// Every game on this PC as a wall of covers, filtered by your list.
 class GamesScreen extends StatefulWidget {
@@ -28,6 +29,8 @@ class _GamesScreenState extends State<GamesScreen> {
     App.games.add(g);
     if (context.mounted) toast(context, 'Added “${g.title}”');
   }
+
+  void _pc(BuildContext context) => AppShell.of(context).push(const PcGamesScreen());
 
   Future<void> _scan(BuildContext context) async {
     final n = await App.games.scan();
@@ -70,7 +73,7 @@ class _GamesScreenState extends State<GamesScreen> {
       return const Notice(
         icon: Icons.sports_esports_rounded,
         title: 'Games need the app',
-        body: 'On a PC, Ink finds your Steam, Epic and GOG games; on Android, the games on your phone. Open the Ink app to see them here.',
+        body: 'On a PC, Ink finds your Steam, Epic and GOG games; on Android, the games on your phone, and it can play Windows games there. Open the Ink app to see them here.',
       );
     }
     return ListenableBuilder(
@@ -98,8 +101,11 @@ class _GamesScreenState extends State<GamesScreen> {
               subtitle: games.scanning
                   ? 'Looking for games…'
                   : '${everything.length} game${everything.length == 1 ? '' : 's'}${hours >= 1 ? '  ·  ${hours.round()} hours played' : ''}',
-              trailing: Wrap(spacing: 10, children: [
-                if (!onAndroid) InkButton(label: 'Add a game', icon: Icons.add_rounded, onPressed: () => _add(context)),
+              trailing: Wrap(spacing: 10, runSpacing: 10, children: [
+                if (onAndroid)
+                  InkButton(label: 'PC games', icon: Icons.computer_rounded, onPressed: () => _pc(context))
+                else
+                  InkButton(label: 'Add a game', icon: Icons.add_rounded, onPressed: () => _add(context)),
                 InkButton(label: 'Scan again', icon: Icons.refresh_rounded, busy: games.scanning, onPressed: () => _scan(context)),
               ]),
               bottom: Wrap(spacing: 16, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -126,8 +132,12 @@ class _GamesScreenState extends State<GamesScreen> {
               child: Notice(
                 icon: Icons.sports_esports_rounded,
                 title: 'No games found',
-                body: 'Ink looks for Steam, Epic and GOG games. Add anything else by picking its program.',
-                action: InkButton(label: 'Add a game', icon: Icons.add_rounded, style: InkButtonStyle.primary, onPressed: () => _add(context)),
+                body: onAndroid
+                    ? 'Ink lists the games on your phone, and can play Windows games too.'
+                    : 'Ink looks for Steam, Epic and GOG games. Add anything else by picking its program.',
+                action: onAndroid
+                    ? InkButton(label: 'PC games', icon: Icons.computer_rounded, style: InkButtonStyle.primary, onPressed: () => _pc(context))
+                    : InkButton(label: 'Add a game', icon: Icons.add_rounded, style: InkButtonStyle.primary, onPressed: () => _add(context)),
               ),
             )
           else if (shown.isEmpty)

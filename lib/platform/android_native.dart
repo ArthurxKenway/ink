@@ -29,6 +29,7 @@ class AndroidNative {
   static final _web = StreamController<Map<Object?, Object?>>.broadcast();
   static final _links = StreamController<String>.broadcast();
   static final _installFailed = StreamController<String>.broadcast();
+  static final _pcProgress = StreamController<double>.broadcast();
 
   static Stream<String> get bridgeLog => _bridgeLog.stream;
 
@@ -42,6 +43,9 @@ class AndroidNative {
 
   /// Why Android turned an update of Ink down.
   static Stream<String> get installFailed => _installFailed.stream;
+
+  /// How far unpacking the PC games engine is, 0 to 1.
+  static Stream<double> get pcProgress => _pcProgress.stream;
 
   /// A web page is showing a video full screen.
   static bool webFullscreen = false;
@@ -67,6 +71,8 @@ class AndroidNative {
           webFullscreen = a == true;
         case 'installFailed':
           _installFailed.add('$a');
+        case 'pcProgress':
+          _pcProgress.add((a as num).toDouble());
         case 'link':
           _links.add('$a');
       }
@@ -85,7 +91,8 @@ class AndroidNative {
   /// Links Ink was opened with, before anything listened to [links].
   static Future<List<String>> firstLinks() async => await _channel.invokeListMethod<String>('links') ?? const [];
 
-  /// Asks for a permission the first time it's needed: `notifications`, `music` or `downloads`.
+  /// Asks for a permission the first time it's needed: `notifications`, `music`, `downloads` or
+  /// `allFiles` (your folders, for PC games).
   static Future<bool> allow(String what) async => await call<bool>('allow', what) ?? false;
 
   /// Asks where to save a file and writes it. False when you cancel.

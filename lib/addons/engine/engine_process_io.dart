@@ -144,6 +144,15 @@ int get selfPid => pid;
 
 Future<bool> fileExists(String path) => File(path).exists();
 
+/// Writes a small file to the temporary folder. Null if that isn't possible.
+Future<String?> writeTemp(String name, String text) async {
+  try {
+    return (await File('${Directory.systemTemp.path}${Platform.pathSeparator}$name').writeAsString(text, flush: true)).path;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Deletes a file if it's there; never throws.
 Future<void> deleteQuietly(String path) async {
   try {

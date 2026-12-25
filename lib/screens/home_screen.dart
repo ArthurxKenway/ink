@@ -5,13 +5,16 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../games/games.dart';
+import '../platform/android_native.dart' show onAndroid;
 import '../theme/ink_theme.dart';
 import '../ui/art.dart';
 import '../ui/cover.dart';
+import '../ui/places.dart';
 import '../ui/primitives.dart';
 import '../ui/shell.dart';
 import 'game_screen.dart';
 import 'games_screen.dart';
+import 'pc_games.dart' show playPcGame;
 import 'unit_opener.dart';
 
 /// One thing on the home screen: a title you watch or read, or a game.
@@ -168,6 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _Hero(item: sel),
               _RecentRow(items: _recent, selected: sel.key, onSelect: _select),
             ],
+            if (Gap.compact) const PlaceGrid(),
             for (final (title, tiles) in shelves) _Shelf(title: title, tiles: tiles),
             if (all.isNotEmpty || games.isNotEmpty) _Stats(items: all, games: games),
           ],
@@ -206,7 +210,8 @@ class _Hero extends StatelessWidget {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final compact = Gap.compact;
-    final h = (size.height * .42).clamp(compact ? 220.0 : 280.0, 470.0);
+    // Shorter on a phone, so what's below it shows without scrolling.
+    final h = (size.height * (compact ? .33 : .42)).clamp(compact ? 220.0 : 280.0, 470.0);
     return SizedBox(
       height: h,
       child: AnimatedSwitcher(
@@ -250,13 +255,15 @@ class _HeroContent extends StatelessWidget {
     final Widget primary;
     if (g != null) {
       final running = App.games.running?.id == g.id;
+      final pc = g.source == GameSource.pc && onAndroid;
       primary = InkButton(
-        label: running ? 'Playing' : (g.installed ? 'Play' : 'Not installed'),
+        label: running ? (pc ? 'Back to the game' : 'Playing') : (g.installed ? 'Play' : 'Not installed'),
         icon: running ? Icons.sports_esports_rounded : Icons.play_arrow_rounded,
         style: InkButtonStyle.primary,
         large: true,
-        onPressed: g.installed && !running
+        onPressed: g.installed && (pc || !running)
             ? () async {
+                if (pc) return playPcGame(context, g);
                 try {
                   await App.games.play(g);
                   if (context.mounted) toast(context, 'Starting ${g.title}…');
@@ -535,13 +542,13 @@ class _Stats extends StatelessWidget {
     final days = eps * 23 / 60 / 24;
     final hours = games.fold<int>(0, (n, g) => n + g.minutes) / 60;
     final stats = [
-      if (items.isNotEmpty) ('${items.length}', 'titles'),
+      if (items.isNotEmpty) ('${items.length}', items.length == 1 ? 'title' : 'titles'),
       if (done > 0) ('$done', 'completed'),
       if (eps > 0) ('$eps', 'episodes'),
       if (eps > 0) (days.toStringAsFixed(days < 10 ? 1 : 0), 'days watched'),
       if (chs > 0) ('$chs', 'chapters'),
       if (mean != null) (mean.toStringAsFixed(1), 'mean score'),
-      if (games.isNotEmpty) ('${games.length}', 'games'),
+      if (games.isNotEmpty) ('${games.length}', games.length == 1 ? 'game' : 'games'),
       if (hours >= 1) (hours.round().toString(), 'hours played'),
     ];
     if (stats.isEmpty) return const SizedBox.shrink();

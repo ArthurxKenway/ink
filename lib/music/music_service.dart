@@ -11,6 +11,7 @@ import 'audio_out.dart';
 import 'local_scan.dart' as local;
 import 'music_models.dart';
 import 'yt_dlp.dart';
+import 'yt_streams.dart';
 import 'ytmusic.dart';
 
 enum MusicSetup { checking, needed, installing, ready, unsupported, failed }
@@ -59,13 +60,15 @@ class ArtistInfo {
 
 /// The Music tab: your library, search, and the queue that's playing.
 class MusicService extends ChangeNotifier {
-  MusicService(this._store, this.yt, {AudioOut Function()? audio, this.io = const MusicIo(), this.ytm}) : _makeAudio = audio ?? MpvAudioOut.new;
+  MusicService(this._store, this.yt, {AudioOut Function()? audio, this.io = const MusicIo(), this.ytm, this.streams}) : _makeAudio = audio ?? MpvAudioOut.new;
 
   final Store _store;
   final YtDlp yt;
 
   /// YouTube Music's own search and pages; without it, yt-dlp searches.
   final YtMusic? ytm;
+  /// Finds songs' audio quickly; without it (or when it can't), yt-dlp does.
+  final YtStreams? streams;
   final MusicIo io;
   final AudioOut Function() _makeAudio;
   AudioOut? _audioOut;
@@ -88,7 +91,10 @@ class MusicService extends ChangeNotifier {
       setup = MusicSetup.unsupported;
     } else {
       setup = await yt.find() == null ? MusicSetup.needed : MusicSetup.ready;
-      if (setup == MusicSetup.ready) _updateYtDlpDaily();
+      if (setup == MusicSetup.ready) {
+        _updateYtDlpDaily();
+        unawaited(streams?.warmUp());
+      }
     }
     notifyListeners();
   }
@@ -377,6 +383,17 @@ class MusicService extends ChangeNotifier {
   Future<TrackList> importPlaylist(String link) async {
     final url = playlistUrl(link.trim());
     if (url == null) throw InkException('That isn’t a playlist link.', hint: 'Copy the address of a YouTube or YouTube Music playlist.');
+    final listId = Uri.parse(url).queryParameters['list'];
+    if (ytm != null && listId != null && listId.startsWith('PL')) {
+      try {
+        final pl = await ytm!.list(listId);
+        if (pl.tracks.isNotEmpty) {
+          return createPlaylist(pl.title, tracks: pl.tracks, description: pl.description.isNotEmpty ? pl.description : 'Imported from YouTube');
+        }
+      } catch (e) {
+        debugPrint('Music: YouTube Music playlist: $e');
+      }
+    }
     await for (final pl in yt.playlists([url], limit: 500)) {
       return createPlaylist(pl.title, tracks: pl.tracks, description: pl.description.isNotEmpty ? pl.description : 'Imported from YouTube');
     }
@@ -816,7 +833,7 @@ class MusicService extends ChangeNotifier {
         final i = next++;
         final (artist, title) = items[i];
         try {
-          final r = await yt.searchSongs([artist, title].where((x) => x.isNotEmpty).join(' '), limit: 5);
+          final r = await _findSongs([artist, title].where((x) => x.isNotEmpty).join(' '), limit: 5);
           final want = title.toLowerCase();
           found[i] = r.where((t) => t.title.toLowerCase().contains(want)).firstOrNull ?? r.firstOrNull;
         } catch (e) {
@@ -943,7 +960,7 @@ class MusicService extends ChangeNotifier {
       if (n >= limit) break;
       if (t.isLocal) continue;
       final s = _streams[t.id];
-      if ((t.detailed && t.hasArt) && s != null && s.fresh) continue;
+      if (t.detailed && t.hasArt && (streams != null || (s != null && s.fresh))) continue;
       if (_detailQueue.contains(t.id)) continue;
       _detailQueue.add(t.id);
       n++;
@@ -958,6 +975,19 @@ class MusicService extends ChangeNotifier {
       while (_detailQueue.isNotEmpty) {
         final batch = _detailQueue.take(6).toList();
         _detailQueue.removeRange(0, batch.length);
+        if (ytm != null) {
+          // YouTube Music knows them all at once; yt-dlp only gets what it didn't.
+          await Future.wait([
+            for (final id in batch.toList())
+              ytm!.song(id).then((t) {
+                if (t == null) return;
+                _canon(t);
+                batch.remove(id);
+              }, onError: (Object e) => debugPrint('Music: song $id: $e')),
+          ]);
+          notifyListeners();
+          if (batch.isEmpty) continue;
+        }
         try {
           await for (final (t, s) in yt.details(batch)) {
             _canon(t);
@@ -973,24 +1003,111 @@ class MusicService extends ChangeNotifier {
     }
   }
 
-  Future<AudioStream> _stream(Track t) async {
+  /// Has [t]'s audio ready before it's needed.
+  Future<void> _prepare(Track t) async {
+    fillDetails([t], limit: 1);
+    if (streams == null || t.isLocal) return;
+    try {
+      await _stream(t);
+    } catch (e) {
+      debugPrint('Music: prepare ${t.id}: $e');
+    }
+  }
+
+  /// Lookups under way, so a song that's being prepared isn't looked up twice when you press it.
+  final Map<String, Future<AudioStream>> _finding = {};
+
+  /// Something to play for [t]. [attempt] goes up when what it gave last time didn't
+  /// play: the stream in segments first, then yt-dlp's.
+  Future<AudioStream> _stream(Track t, {int attempt = 0}) async {
     if (t.isLocal) {
       if (!await io.fileExists(t.path!)) throw InkException('“${t.title}” isn’t on this device any more.');
       return AudioStream(t.path!, expires: DateTime(9999));
     }
     final local = downloads[t.id];
-    if (local != null && await io.fileExists(local)) return AudioStream(local, expires: DateTime(9999));
+    if (attempt == 0 && local != null && await io.fileExists(local)) return AudioStream(local, expires: DateTime(9999));
     final s = _streams[t.id];
-    if (s != null && s.fresh) return s;
-    _detailQueue.remove(t.id);
-    await for (final (d, st) in yt.details([t.id])) {
+    if (attempt == 0 && s != null && s.fresh) return s;
+    if (attempt > 0) {
+      _streams.remove(t.id);
+      return _lookUp(t, direct: attempt == 1, segmented: true);
+    }
+    return _finding[t.id] ??= _lookUp(t).whenComplete(() {
+      _finding.remove(t.id); // in braces: handing back what it removes would wait for itself
+    });
+  }
+
+  Future<AudioStream> _lookUp(Track t, {bool direct = true, bool segmented = false}) async {
+    final q = quality;
+    AudioStream keep(AudioStream s) {
+      if (q == quality) _streams[t.id] = s;
+      return s;
+    }
+
+    if (direct) {
+      final s = await streams?.find(t.id, q, segmented: segmented);
+      if (s != null) return keep(s);
+    }
+    Object? why;
+    try {
+      final s = await _ytDlpStream(t.id, segmented: segmented);
+      if (s != null) return keep(s);
+    } catch (e) {
+      why = e;
+    }
+    // Some videos can't play here (age limits, or blocked in this country); the song itself often can.
+    try {
+      final same = await _sameSong(t);
+      if (same != null) {
+        final s = await streams?.find(same.id, q) ?? await _ytDlpStream(same.id);
+        if (s != null) return keep(s);
+      }
+    } catch (e) {
+      debugPrint('Music: another version of ${t.id}: $e');
+    }
+    throw why ?? InkException('Couldn’t find audio for “${t.title}”.');
+  }
+
+  Future<AudioStream?> _ytDlpStream(String id, {bool segmented = false}) async {
+    _detailQueue.remove(id);
+    await for (final (d, st) in yt.details([id], format: segmented ? segmentedFormat(yt.format) : null)) {
       _canon(d);
-      if (st != null) {
-        _streams[t.id] = st;
-        return st;
+      if (st != null) return st;
+    }
+    return null;
+  }
+
+  /// The same song under another id on YouTube Music (the song for a video), if there is one.
+  Future<Track?> _sameSong(Track t) async {
+    if (ytm == null || t.title.isEmpty) return null;
+    final page = await ytm!.search('${t.mainArtist} ${t.title}'.trim(), filter: MusicFilter.songs);
+    return page.songs.where((s) => s.id != t.id && sameSong(t, s)).firstOrNull;
+  }
+
+  /// Songs for [q]: from YouTube Music, or yt-dlp when that can't.
+  Future<List<Track>> _findSongs(String q, {required int limit}) async {
+    if (ytm != null) {
+      try {
+        final r = await ytm!.search(q, filter: MusicFilter.songs);
+        if (r.songs.isNotEmpty) return r.songs.take(limit).toList();
+      } catch (e) {
+        debugPrint('Music: YouTube Music songs: $e');
       }
     }
-    throw InkException('Couldn’t find audio for “${t.title}”.');
+    return yt.searchSongs(q, limit: limit);
+  }
+
+  /// Songs like [id], itself first.
+  Future<List<Track>> _mix(String id, {int limit = 30}) async {
+    if (ytm != null) {
+      try {
+        final r = await ytm!.radio(id);
+        if (r.length > 1) return r.take(limit).toList();
+      } catch (e) {
+        debugPrint('Music: YouTube Music radio: $e');
+      }
+    }
+    return yt.mix(id, limit: limit);
   }
 
   // ------------------------------------------------------------------ downloads
@@ -1026,11 +1143,17 @@ class MusicService extends ChangeNotifier {
         final dir = await downloadFolder();
         final t = _downloadQueue.removeAt(0);
         try {
-          final path = await yt.download(t.id, dir, format: downloadQuality.format, onProgress: (p) {
-            downloading[t.id] = p;
-            notifyListeners();
-          });
-          downloads[t.id] = path;
+          Future<String> get(String format) => yt.download(t.id, dir, format: format, onProgress: (p) {
+                downloading[t.id] = p;
+                notifyListeners();
+              });
+          try {
+            downloads[t.id] = await get(downloadQuality.format);
+          } catch (e) {
+            // YouTube wouldn't send the whole file: get it in segments.
+            debugPrint('Music: download ${t.id}: $e');
+            downloads[t.id] = await get(segmentedFormat(downloadQuality.format));
+          }
         } catch (e) {
           debugPrint('Music: download ${t.id}: $e');
         }
@@ -1414,6 +1537,15 @@ class MusicService extends ChangeNotifier {
     }
     final name = t.album;
     if (name == null) return null;
+    if (ytm != null) {
+      try {
+        final r = await ytm!.search('$name ${t.mainArtist}', filter: MusicFilter.albums);
+        final hit = r.albums.where((a) => a.title.toLowerCase() == name.toLowerCase()).firstOrNull;
+        if (hit != null) return await album(hit);
+      } catch (e) {
+        debugPrint('Music: album search: $e');
+      }
+    }
     final urls = await yt.searchAlbums('$name ${t.mainArtist}', limit: 3);
     await for (final a in yt.albums(urls)) {
       if (a.title.toLowerCase() == name.toLowerCase() || a.tracks.contains(t)) {
@@ -1514,7 +1646,7 @@ class MusicService extends ChangeNotifier {
   /// The YouTube song for [t]: itself, or for a file of yours, the song it is.
   Future<String?> _ytIdFor(Track t) async {
     if (!t.isLocal) return t.id;
-    final r = await yt.searchSongs([t.mainArtist, t.title].where((x) => x.isNotEmpty).join(' '), limit: 1);
+    final r = await _findSongs([t.mainArtist, t.title].where((x) => x.isNotEmpty).join(' '), limit: 1);
     return r.firstOrNull?.id;
   }
 
@@ -1522,7 +1654,7 @@ class MusicService extends ChangeNotifier {
   Future<TrackList> radio(Track t) async {
     final id = await _ytIdFor(t);
     if (id == null) throw InkException('Couldn’t find songs like “${t.title}”.');
-    final songs = (await yt.mix(id)).map(_canon).where((x) => x.id == id || !skippedOften(x)).toList();
+    final songs = (await _mix(id)).map(_canon).where((x) => x.id == id || !skippedOften(x)).toList();
     if (songs.isEmpty || songs.first.id != t.id) songs.insert(0, _canon(t));
     return TrackList(id: 'mix-${t.id}', title: '${t.title} radio', subtitle: 'Songs like ${t.title}', art: t.art, tracks: songs, kind: TrackListKind.mix);
   }
@@ -1530,7 +1662,7 @@ class MusicService extends ChangeNotifier {
   /// A radio built around an artist (from one of their songs).
   Future<TrackList> artistRadio(Artist a) async {
     var seed = topTracks.where((t) => t.artists.contains(a.name)).firstOrNull;
-    seed ??= (await yt.searchSongs(a.name, limit: 1)).map(_canon).firstOrNull;
+    seed ??= (await _findSongs(a.name, limit: 1)).map(_canon).firstOrNull;
     if (seed == null) throw InkException('Couldn’t find songs by ${a.name}.');
     final r = await radio(seed);
     return TrackList(id: 'mix-${a.name}', title: '${a.name} Radio', subtitle: 'With ${a.name} and artists like them', art: a.art ?? seed.art, tracks: r.tracks, kind: TrackListKind.mix);
@@ -1542,7 +1674,7 @@ class MusicService extends ChangeNotifier {
     final seed = list.tracks[Random().nextInt(list.tracks.length)];
     final id = await _ytIdFor(seed);
     if (id == null) return const [];
-    final r = await yt.mix(id, limit: 30);
+    final r = await _mix(id);
     final have = list.tracks.toSet();
     final out = [for (final t in r.map(_canon)) if (!have.contains(t)) t].take(count).toList();
     fillDetails(out, limit: count);
@@ -1581,6 +1713,62 @@ class MusicService extends ChangeNotifier {
 
   final List<StreamSubscription<Object?>> _subs = [];
   int _playGen = 0;
+
+  /// Tells you when a song was skipped because it can't play.
+  final notice = ValueNotifier<String?>(null);
+
+  /// How many ways of playing this song have been tried.
+  int _attempt = 0;
+
+  /// Sound has started (its length or place is known).
+  bool _started = false;
+
+  /// What the player complained about since this song opened.
+  String? _playerError;
+  Timer? _startWatch;
+
+  void _opening() {
+    _started = false;
+    _playerError = null;
+    _startWatch?.cancel();
+  }
+
+  /// A link that gives neither sound nor an error counts as broken after a while.
+  void _watchStart() {
+    _startWatch?.cancel();
+    if (_started) return;
+    final gen = _playGen;
+    _startWatch = Timer(const Duration(seconds: 20), () {
+      if (gen == _playGen && !_started && playing && !loading) unawaited(_recover());
+    });
+  }
+
+  void _soundStarted() {
+    if (_started || loading) return;
+    _started = true;
+    _failures = 0;
+    _startWatch?.cancel();
+  }
+
+  void _playerFailed(String e) {
+    debugPrint('Music: player: $e');
+    if (!RegExp('failed to open|http error|failed to recognize|loading failed|cannot open|no audio', caseSensitive: false).hasMatch(e)) return;
+    _playerError = e;
+    // While it's still opening, [_openCurrent] sees the error itself.
+    if (!_started && !loading && !_fading) unawaited(_recover());
+  }
+
+  /// The song didn't start, or its link broke partway: gets it another way and carries on from there.
+  Future<void> _recover() async {
+    final t = current;
+    if (t == null) return;
+    final at = _started ? position.value : Duration.zero;
+    final gen = ++_playGen;
+    _attempt++;
+    loading = true;
+    notifyListeners();
+    await _openCurrent(t, gen, at: at);
+  }
   int _failures = 0;
 
   /// The player that's playing. A second one ([_spare]) takes over during a crossfade.
@@ -1600,13 +1788,16 @@ class MusicService extends ChangeNotifier {
     _subs
       ..add(made.position.listen((p) {
         if (!active()) return;
+        if (p > Duration.zero) _soundStarted();
         position.value = p;
         _countPlay(p);
         _listenTick(p);
         _maybeCrossfade(p);
       }))
       ..add(made.duration.listen((d) {
-        if (active() && d > Duration.zero) length.value = d;
+        if (!active() || d <= Duration.zero) return;
+        length.value = d;
+        _soundStarted();
       }))
       ..add(made.playing.listen((p) {
         if (!active() || p == playing) return;
@@ -1614,9 +1805,17 @@ class MusicService extends ChangeNotifier {
         notifyListeners();
       }))
       ..add(made.finished.listen((_) {
-        if (active() && !_fading) _finished();
+        if (!active() || _fading || loading) return;
+        final left = length.value - position.value;
+        if (_playerError != null && _attempt < 2 && (!_started || left > const Duration(seconds: 15))) {
+          unawaited(_recover()); // the connection broke; that wasn't the end
+          return;
+        }
+        _finished();
       }))
-      ..add(made.errors.listen((e) => debugPrint('Music: player: $e')));
+      ..add(made.errors.listen((e) {
+        if (active()) _playerFailed(e);
+      }));
     return made;
   }
 
@@ -1654,7 +1853,9 @@ class MusicService extends ChangeNotifier {
     _spare = null;
     await fresh.setVolume(0);
     _audioOut = fresh;
-    await fresh.open(s.url, s.headers);
+    _opening();
+    _attempt = 0;
+    await fresh.open(s.url, s.headers, segments: s.segments);
     _endListen();
     index = at;
     _playGen++;
@@ -1665,8 +1866,7 @@ class MusicService extends ChangeNotifier {
     _remember(t);
     _startListen(t);
     notifyListeners();
-    final n = index + 1 < queue.length ? queue[index + 1] : null;
-    if (n != null) fillDetails([n], limit: 1);
+    _prepareNext();
     const steps = 24;
     for (var i = 1; i <= steps; i++) {
       await Future<void>.delayed(cf ~/ steps);
@@ -1678,6 +1878,12 @@ class MusicService extends ChangeNotifier {
     unawaited(old.setVolume(_outVolume));
     _spare = old;
     _fading = false;
+    if (fade != _fadeGen) return;
+    if (_playerError != null && !_started) {
+      unawaited(_recover());
+    } else {
+      _watchStart();
+    }
   }
 
   /// Stops a crossfade halfway (you picked another song).
@@ -1717,7 +1923,7 @@ class MusicService extends ChangeNotifier {
       return;
     }
     queue.insert(index + 1, c);
-    fillDetails([c], limit: 1);
+    _prepareNext();
     notifyListeners();
   }
 
@@ -1860,7 +2066,7 @@ class MusicService extends ChangeNotifier {
     try {
       final id = await _ytIdFor(c);
       if (id == null) return;
-      final mix = (await yt.mix(id, limit: 25)).map(_canon).where((t) => !queue.contains(t) && !skippedOften(t)).take(8).toList();
+      final mix = (await _mix(id, limit: 25)).map(_canon).where((t) => !queue.contains(t) && !skippedOften(t)).take(8).toList();
       if (!smartShuffle) return;
       var at = index + 1;
       for (final t in mix) {
@@ -1978,32 +2184,68 @@ class MusicService extends ChangeNotifier {
     length.value = t.duration ?? Duration.zero;
     notifyListeners();
     _remember(t);
-    try {
-      final s = await _stream(t);
-      if (gen != _playGen) return;
-      await _audio.open(s.url, s.headers);
-      _failures = 0;
-      _startListen(t);
-      // Have the next song's audio ready before this one ends.
-      final n = index + 1 < queue.length ? queue[index + 1] : null;
-      if (n != null) fillDetails([n], limit: 1);
-    } catch (e) {
-      if (gen != _playGen) return;
-      playError = e is InkException ? e.message : '$e';
-      _streams.remove(t.id);
-      // A song that won't play shouldn't stop the music; a run of them should.
-      if (++_failures < 3 && index + 1 < queue.length) {
+    _attempt = 0;
+    if (!t.detailed || !t.hasArt) fillDetails([t], limit: 1);
+    await _openCurrent(t, gen);
+  }
+
+  /// Plays [t], trying each way of getting its audio until one opens.
+  Future<void> _openCurrent(Track t, int gen, {Duration at = Duration.zero}) async {
+    Object? why;
+    while (true) {
+      try {
+        if (_attempt > 2 || (_attempt > 0 && t.isLocal)) {
+          throw why ?? InkException(t.isLocal ? 'This file can’t be played.' : '“${t.title}” can’t be played right now.');
+        }
+        final s = await _stream(t, attempt: _attempt);
+        if (gen != _playGen) return;
+        _opening();
+        await _audio.open(s.url, s.headers, segments: s.segments);
+        if (gen != _playGen) return;
+        if (_playerError != null) {
+          _attempt++;
+          continue;
+        }
         loading = false;
+        playError = null;
+        if (at > Duration.zero) {
+          unawaited(_audio.seek(at));
+        } else if (_now == null) {
+          _startListen(t);
+        }
+        _watchStart();
         notifyListeners();
-        index++;
-        await _playCurrent();
+        _prepareNext();
+        return;
+      } catch (e) {
+        if (gen != _playGen) return;
+        why = e;
+        playError = e is InkException ? e.message : '$e';
+        _streams.remove(t.id);
+        // A song that won't play shouldn't stop the music; a run of them should.
+        if (++_failures < 3 && index + 1 < queue.length) {
+          notice.value = null;
+          notice.value = 'Skipped “${t.title}”. $playError';
+          loading = false;
+          notifyListeners();
+          index++;
+          await _playCurrent();
+          return;
+        }
+        // Not the song before, still playing under this one's name.
+        unawaited(_audioOut?.stop());
+        loading = false;
+        playing = false;
+        notifyListeners();
         return;
       }
     }
-    if (gen == _playGen) {
-      loading = false;
-      notifyListeners();
-    }
+  }
+
+  /// Has the next song's audio ready before this one ends.
+  void _prepareNext() {
+    final n = index + 1 < queue.length ? queue[index + 1] : null;
+    if (n != null) unawaited(_prepare(n));
   }
 
   void _remember(Track t) {
@@ -2017,6 +2259,7 @@ class MusicService extends ChangeNotifier {
   /// Stops and forgets the queue.
   Future<void> stopAll() async {
     _playGen++;
+    _startWatch?.cancel();
     queue.clear();
     index = -1;
     loading = false;
@@ -2034,6 +2277,8 @@ class MusicService extends ChangeNotifier {
       s.cancel();
     }
     _sleep?.cancel();
+    _startWatch?.cancel();
+    notice.dispose();
     unawaited(_audioOut?.dispose());
     unawaited(_spare?.dispose());
     super.dispose();

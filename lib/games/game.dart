@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 
+import 'pc/pc_tuning.dart';
+
 /// Where a game came from.
 enum GameSource {
   steam('Steam'),
   epic('Epic'),
   gog('GOG'),
   android('On this phone'),
+  pc('PC game'),
   manual('Added by you');
 
   const GameSource(this.label);
@@ -67,9 +70,12 @@ class Game {
     this.dim = 0,
     this.accent,
     this.textTitle = false,
-  }) : addedAt = addedAt ?? DateTime.now();
+    PcSettings? pcSettings,
+  }) : addedAt = addedAt ?? DateTime.now(),
+        pcSettings = pcSettings ?? PcSettings();
 
-  /// Stable id: `steam:1091500`, `gog:1698970154`, `epic:<AppName>`, `exe:<path>`.
+  /// Stable id: `steam:1091500`, `gog:1698970154`, `epic:<AppName>`, `exe:<path>`,
+  /// `pc:<path>` (a Windows game on a phone).
   final String id;
   final GameSource source;
   String name;
@@ -134,6 +140,12 @@ class Game {
 
   /// Shows the name in big letters instead of the logo.
   bool textTitle;
+
+  /// How it runs on a phone, for [GameSource.pc].
+  PcSettings pcSettings;
+
+  /// You added it, so a scan neither finds nor loses it.
+  bool get addedByYou => source == GameSource.manual || source == GameSource.pc;
 
   String get title => myName?.trim().isNotEmpty == true ? myName!.trim() : name;
   String? get coverArt => myCover ?? cover;
@@ -221,6 +233,7 @@ class Game {
         if (dim != 0) 'dim': dim,
         if (accent != null) 'accent': accent,
         if (textTitle) 'textTitle': true,
+        if (source == GameSource.pc) 'pc': pcSettings.toJson(),
       };
 
   static DateTime? _d(Object? v) => v is String ? DateTime.tryParse(v) : null;
@@ -263,6 +276,7 @@ class Game {
         dim: (j['dim'] as num?)?.toDouble() ?? 0,
         accent: (j['accent'] as num?)?.toInt(),
         textTitle: j['textTitle'] == true,
+        pcSettings: j['pc'] is Map ? PcSettings.fromJson(Map<String, dynamic>.from(j['pc'] as Map)) : null,
       );
 }
 

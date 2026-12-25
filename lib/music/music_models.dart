@@ -384,11 +384,15 @@ enum AudioQuality {
 
 /// A playable audio stream for a song, valid until [expires].
 class AudioStream {
-  AudioStream(this.url, {this.headers = const {}, DateTime? expires})
+  AudioStream(this.url, {this.headers = const {}, DateTime? expires, this.segments})
       : expires = expires ?? DateTime.now().add(const Duration(hours: 5));
   final String url;
   final Map<String, String> headers;
   final DateTime expires;
+
+  /// What [url] holds, when it's a finished list of segments: the player starts seconds
+  /// sooner when it's handed the list than when it gets it itself.
+  final String? segments;
 
   /// Leaves a few minutes so a song never starts on a link about to run out.
   bool get fresh => DateTime.now().isBefore(expires.subtract(const Duration(minutes: 10)));
@@ -433,7 +437,7 @@ Track? trackFromFlat(Map e) {
     stream = AudioStream(
       url,
       headers: {for (final e in ((j['http_headers'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'},
-      expires: _expiry(url),
+      expires: streamExpiry(url),
     );
   }
   return (t, stream);
@@ -520,7 +524,29 @@ String? _bestSquareArt(Map j) {
   return _bestArt(j);
 }
 
-DateTime? _expiry(String url) {
+String _plainTitle(String s) => s
+    .toLowerCase()
+    .replaceAll(RegExp(r'[(\[【][^)\]】]*[)\]】]'), ' ')
+    .replaceAll(RegExp(r'\b(official|music|lyrics?|audio|video|hd|hq|4k|mv)\b'), ' ')
+    .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+    .trim();
+
+/// Whether [song] is the song in [video]: the artist's name and the title both match
+/// ("Billie Eilish - bad guy (Lyrics)" and "bad guy" by Billie Eilish). Live versions,
+/// covers and remixes only match their own kind.
+bool sameSong(Track video, Track song) {
+  final all = ' ${_plainTitle('${video.artist} ${video.title}')} ';
+  final title = _plainTitle(song.title);
+  if (title.isEmpty || !all.contains(' $title ')) return false;
+  if (!song.artists.any((a) => _plainTitle(a).isNotEmpty && all.contains(' ${_plainTitle(a)} '))) return false;
+  final kinds = RegExp(r'\b(live|cover|remix|karaoke|instrumental|slowed|reverb|sped|acoustic|nightcore|mix|concert)\b', caseSensitive: false);
+  Set<String> of(Track t) => {for (final m in kinds.allMatches(t.title)) m.group(0)!.toLowerCase()};
+  final a = of(video), b = of(song);
+  return a.length == b.length && a.containsAll(b);
+}
+
+/// When a stream link stops working, which it says itself.
+DateTime? streamExpiry(String url) {
   final e = int.tryParse(Uri.tryParse(url)?.queryParameters['expire'] ?? '');
   return e == null ? null : DateTime.fromMillisecondsSinceEpoch(e * 1000);
 }

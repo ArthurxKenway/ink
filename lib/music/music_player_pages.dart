@@ -291,7 +291,8 @@ class _SettingsState extends State<_Settings> {
               ]),
             ),
             const SizedBox(width: Gap.lg),
-            control,
+            // A wide control (a list) shares the row on a phone instead of squeezing the words.
+            if (isCompact(context) && control is! InkSwitch) Expanded(child: Align(alignment: Alignment.centerRight, child: control)) else control,
           ]),
         );
     return ListView(padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, Gap.xxl), children: [
@@ -685,6 +686,26 @@ class FullScreenPlayer extends StatefulWidget {
 enum _Side { none, lyrics, queue }
 
 class _FullScreenPlayerState extends State<FullScreenPlayer> {
+  @override
+  void initState() {
+    super.initState();
+    MusicNav.leavePlayer = _leave;
+  }
+
+  @override
+  void dispose() {
+    if (MusicNav.leavePlayer == _leave) MusicNav.leavePlayer = null;
+    super.dispose();
+  }
+
+  /// An artist or album was picked here: show it, in the Music tab underneath.
+  void _leave() {
+    if (!mounted) return;
+    MusicNav.leavePlayer = null;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    MusicNav.show?.call();
+  }
+
   _Side _side = _Side.none;
   String? _tintFor;
   Color _tint = const Color(0xFF1E1A2A);
@@ -750,7 +771,24 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                     child: Padding(
                       padding: phone ? const EdgeInsets.fromLTRB(20, 12, 20, 20) : const EdgeInsets.fromLTRB(48, 32, 48, 40),
                       child: Column(children: [
-                        Row(children: [
+                        if (phone)
+                          Row(children: [
+                            InkIconButton(icon: Icons.keyboard_arrow_down_rounded, tooltip: 'Close', size: 44, color: Colors.white, onPressed: () => Navigator.of(context).pop()),
+                            Expanded(
+                              child: Text(m.playingFrom == null ? 'Now playing' : 'Playing from ${m.playingFrom}',
+                                  maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: InkType.label(Colors.white70)),
+                            ),
+                            Builder(
+                              builder: (context) => InkIconButton(
+                                icon: Icons.more_vert_rounded,
+                                tooltip: 'More for this song',
+                                size: 44,
+                                color: Colors.white,
+                                onPressed: () => showTrackMenu(context, (context.findRenderObject() as RenderBox).localToGlobal(const Offset(0, 40)), t),
+                              ),
+                            ),
+                          ])
+                        else Row(children: [
                           Expanded(child: Text(m.playingFrom == null ? 'Now playing' : 'Playing from ${m.playingFrom}', maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.label(Colors.white70))),
                           InkIconButton(
                             icon: Icons.lyrics_outlined,
@@ -766,16 +804,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                             active: _side == _Side.queue,
                             onPressed: () => _toggle(_Side.queue),
                           ),
-                          if (phone)
-                            Builder(
-                              builder: (context) => InkIconButton(
-                                icon: m.sleepSet ? Icons.bedtime_rounded : Icons.bedtime_outlined,
-                                tooltip: 'Sleep timer',
-                                color: m.sleepSet ? Colors.white : Colors.white60,
-                                onPressed: () => sleepTimerMenu(context, (context.findRenderObject() as RenderBox).localToGlobal(const Offset(0, 36))),
-                              ),
-                            ),
-                          InkIconButton(icon: phone ? Icons.keyboard_arrow_down_rounded : Icons.close_fullscreen_rounded, tooltip: 'Exit full screen · Esc', color: Colors.white, onPressed: () => Navigator.of(context).pop()),
+                          InkIconButton(icon: Icons.close_fullscreen_rounded, tooltip: 'Exit full screen · Esc', color: Colors.white, onPressed: () => Navigator.of(context).pop()),
                         ]),
                         const SizedBox(height: Gap.lg),
                         Expanded(
@@ -786,7 +815,7 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                                 final art = flat
                                     ? c.maxHeight
                                     : phone
-                                    ? math.min(c.maxWidth, c.maxHeight * .7)
+                                    ? math.min(c.maxWidth, math.max(80.0, c.maxHeight - 145))
                                     : (_side == _Side.none ? c.maxHeight * .72 : c.maxWidth * .55).clamp(160.0, 520.0);
                                 final cover = DecoratedBox(
                                       decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .5), blurRadius: 50, offset: const Offset(0, 16))]),
@@ -835,7 +864,13 @@ class _FullScreenPlayerState extends State<FullScreenPlayer> {
                           ]),
                         ),
                         SizedBox(height: flat ? 8 : 32),
+                        if (phone && m.playError != null && !m.loading)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(m.playError!, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: InkType.caption(const Color(0xFFFF9A85))),
+                          ),
                         const FullScreenControls(),
+                        if (phone) ...[SizedBox(height: flat ? 4 : 18), _PhoneActions(t: t, side: _side, onSide: _toggle, labels: !flat)],
                       ]),
                     ),
                   ),
@@ -911,6 +946,65 @@ class _BarsPainter extends CustomPainter {
 }
 
 /// The seek bar and buttons in the full-screen player.
+/// What you can do with the song, named, along the bottom of a phone's player.
+class _PhoneActions extends StatelessWidget {
+  const _PhoneActions({required this.t, required this.side, required this.onSide, required this.labels});
+  final Track t;
+  final _Side side;
+  final ValueChanged<_Side> onSide;
+  final bool labels;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = App.music;
+    final p = context.ink;
+    final liked = m.isLiked(t), saved = m.isDownloaded(t), getting = m.downloading[t.id];
+    Widget action(IconData icon, String label, bool on, void Function(BuildContext context) onTap) => Expanded(
+          child: Builder(
+            builder: (context) => Tooltip(
+              message: label,
+              child: Hover(
+                onTap: () => onTap(context),
+                ring: 10,
+                cursor: SystemMouseCursors.click,
+                builder: (context, h) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onTap(context),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(icon, size: 24, color: on ? p.seal : Colors.white),
+                      if (labels) ...[
+                        const SizedBox(height: 5),
+                        FittedBox(fit: BoxFit.scaleDown, child: Text(label, style: InkType.label(on ? p.seal : Colors.white).copyWith(fontSize: 11))),
+                      ],
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      action(liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, liked ? 'Liked' : 'Like', liked, (_) => m.toggleLike(t)),
+      action(Icons.playlist_add_rounded, 'Add', false, (context) => addToPlaylistDialog(context, [t])),
+      if (!t.isLocal)
+        action(
+          saved ? Icons.download_done_rounded : (getting != null ? Icons.downloading_rounded : Icons.download_rounded),
+          saved ? 'Saved' : (getting != null ? '${(getting * 100).round()}%' : 'Download'),
+          saved,
+          (_) {
+            if (!saved && getting == null) m.download([t]);
+          },
+        ),
+      action(Icons.lyrics_outlined, 'Lyrics', side == _Side.lyrics, (_) => onSide(_Side.lyrics)),
+      action(Icons.queue_music_rounded, 'Queue', side == _Side.queue, (_) => onSide(_Side.queue)),
+      action(m.sleepSet ? Icons.bedtime_rounded : Icons.bedtime_outlined, 'Sleep', m.sleepSet,
+          (context) => sleepTimerMenu(context, (context.findRenderObject() as RenderBox).localToGlobal(const Offset(0, -330)))),
+    ]);
+  }
+}
+
 class FullScreenControls extends StatelessWidget {
   const FullScreenControls({super.key});
   @override

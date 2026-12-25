@@ -13,6 +13,7 @@ import '../downloads/incoming_link.dart';
 import '../downloads/link_handler.dart';
 import '../downloads/local_download_engine.dart' show DownloadEngineState;
 import '../music/music_screen.dart';
+import '../music/music_widgets.dart' show MusicNav;
 import '../music/now_playing_bar.dart';
 import '../news/news_screen.dart';
 import 'package:file_selector/file_selector.dart' show XFile;
@@ -35,6 +36,7 @@ import 'art.dart';
 import 'brand.dart';
 import 'gamepad.dart';
 import 'primitives.dart';
+import 'places.dart';
 import 'whats_new.dart';
 
 enum Destination {
@@ -91,6 +93,10 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
       ..search = _search
       ..start = () => go(Destination.settings);
     _linkSub = incomingLinks.listen(_onLink);
+    App.music.notice.addListener(_musicNotice);
+    MusicNav.show = () {
+      if (mounted) go(Destination.music);
+    };
     if (Destination.shown.contains(Destination.music)) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         await Future<void>.delayed(const Duration(milliseconds: 600));
@@ -99,6 +105,11 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
         if (mounted && to != null) go(to);
       });
     }
+  }
+
+  void _musicNotice() {
+    final s = App.music.notice.value;
+    if (s != null && mounted) toast(context, s);
   }
 
   StreamSubscription<String>? _linkSub;
@@ -138,6 +149,7 @@ class AppShellState extends State<AppShell> with SingleTickerProviderStateMixin 
   @override
   void dispose() {
     _linkSub?.cancel();
+    App.music.notice.removeListener(_musicNotice);
     _fade.dispose();
     for (final s in _scopes.values) {
       s.dispose();
@@ -365,7 +377,7 @@ class _UpdateButton extends StatelessWidget {
             icon: Icons.system_update_rounded,
             tooltip: 'Ink ${u.release?.version} is out',
             active: true,
-            onPressed: () => AppShell.of(context).go(Destination.settings),
+            onPressed: () => openSettingsSection(context, 'Updates'),
           );
         }
         if (u.state != UpdateState.ready && u.state != UpdateState.installing) return const SizedBox.shrink();
@@ -726,9 +738,10 @@ class _BottomNav extends StatelessWidget {
     return (tabs, [for (final d in all) if (!tabs.contains(d)) d]);
   }
 
-  Future<void> _openMore(BuildContext context, List<Destination> more) async {
+  Future<void> _openMore(BuildContext context) async {
     final p = context.ink;
-    final d = await showModalBottomSheet<Destination>(
+    final shell = AppShell.of(context);
+    final to = await showModalBottomSheet<Place>(
       context: context,
       useRootNavigator: true,
       backgroundColor: p.surface,
@@ -736,19 +749,12 @@ class _BottomNav extends StatelessWidget {
       isScrollControlled: true,
       builder: (context) => SafeArea(
         child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            for (final d in more)
-              ListTile(
-                leading: Icon(d.icon, color: d == current ? p.seal : p.inkMuted),
-                title: Text(d.label, style: InkType.title(d == current ? p.seal : p.ink)),
-                onTap: () => Navigator.of(context).pop(d),
-              ),
-            const SizedBox(height: 8),
-          ]),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: PlaceList(places: morePlaces(), current: current, onTap: (x) => Navigator.of(context).pop(x)),
         ),
       ),
     );
-    if (d != null) onSelect(d);
+    if (to != null && shell.mounted) to.open(shell);
   }
 
   Widget _item(InkPalette p, IconData icon, String label, bool on, VoidCallback onTap) => Expanded(
@@ -761,10 +767,10 @@ class _BottomNav extends StatelessWidget {
               width: 52,
               height: 28,
               decoration: BoxDecoration(color: on ? p.stroke : Colors.transparent, borderRadius: BorderRadius.circular(99)),
-              child: Icon(icon, size: 18, color: on ? p.onStroke : p.inkMuted),
+              child: Icon(icon, size: 21, color: on ? p.onStroke : p.ink.withValues(alpha: .8)),
             ),
             const SizedBox(height: 4),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.label(on ? p.ink : p.inkMuted).copyWith(fontSize: 10.5)),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: InkType.label(on ? p.ink : p.ink.withValues(alpha: .8)).copyWith(fontSize: 11.5)),
           ]),
         ),
       );
@@ -785,7 +791,7 @@ class _BottomNav extends StatelessWidget {
           height: 62,
           child: Row(children: [
             for (final d in tabs) _item(p, d.icon, d.label, d == current, () => onSelect(d)),
-            if (more.isNotEmpty) _item(p, inMore ? current.icon : Icons.menu_rounded, inMore ? current.label : 'More', inMore, () => _openMore(context, more)),
+            if (more.isNotEmpty) _item(p, Icons.apps_rounded, 'More', inMore, () => _openMore(context)),
           ]),
         ),
       ),

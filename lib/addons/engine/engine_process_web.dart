@@ -20,4 +20,5 @@ String defaultDownloadDir() => '';
 int get selfPid => 0;
 List<String> get aria2PlatformArgs => const [];
 Future<bool> fileExists(String path) async => false;
+Future<String?> writeTemp(String name, String text) async => null;
 Future<void> deleteQuietly(String path) async {}

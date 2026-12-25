@@ -63,9 +63,11 @@ android {
 
     packaging {
         jniLibs {
-            // Android only runs programs it has unpacked itself: the torrent and download engines.
+            // Android only runs programs it has unpacked itself: the torrent, download and PC game engines.
             useLegacyPackaging = true
-            keepDebugSymbols += listOf("**/libtorrserver.so", "**/libaria2c.so")
+            keepDebugSymbols += listOf("**/libtorrserver.so", "**/libaria2c.so", "**/libinkld.so", "**/libinkexec.so")
+            // The PC engine and media_kit both bring the C++ runtime.
+            pickFirsts += "**/libc++_shared.so"
         }
         resources {
             excludes += listOf(
@@ -104,6 +106,7 @@ configurations.configureEach {
 
 dependencies {
     implementation(project(":bridge"))
+    implementation(project(":pcgames"))
     implementation("androidx.core:core:1.17.0")
     implementation("androidx.webkit:webkit:1.14.0")
 }

@@ -51,9 +51,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       listenable: App.extensions,
       builder: (context, _) {
         final installed = App.extensions.sources.where((s) => s.kind == kind).toList();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+        final top = [
             PageHeader(
               title: 'Browse',
               trailing: _Tools(children: [
@@ -96,16 +94,18 @@ class _BrowseScreenState extends State<BrowseScreen> {
             ),
             Padding(padding: EdgeInsets.symmetric(horizontal: Gap.page), child: Divider(color: p.hairline)),
             if (kind != MediaKind.novel) _BridgeBanner(state: App.extensions.bridgeState, message: App.extensions.bridgeMessage),
-            Expanded(
-              child: tab == _Tab.sources
-                  ? _SourcesList(sources: installed, kind: kind, onFindMore: () {
-                      setState(() => tab = _Tab.extensions);
-                      if (App.extensions.available(kind) == null) App.extensions.refreshAvailable(kind);
-                    })
-                  : _ExtensionsList(kind: kind, filter: filter),
-            ),
-          ],
-        );
+        ];
+        final list = tab == _Tab.sources
+            ? _SourcesList(sources: installed, kind: kind, onFindMore: () {
+                setState(() => tab = _Tab.extensions);
+                if (App.extensions.available(kind) == null) App.extensions.refreshAvailable(kind);
+              })
+            : _ExtensionsList(kind: kind, filter: filter);
+        // A phone held sideways has no room for both: there the top scrolls away.
+        if (MediaQuery.sizeOf(context).height < 480) {
+          return NestedScrollView(headerSliverBuilder: (_, _) => [for (final w in top) SliverToBoxAdapter(child: w)], body: list);
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...top, Expanded(child: list)]);
       },
     );
   }

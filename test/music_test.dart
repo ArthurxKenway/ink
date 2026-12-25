@@ -14,7 +14,7 @@ import 'package:ink/platform/contracts.dart';
 
 String fixture(String name) => File('test/fixtures/music/$name').readAsStringSync();
 
-class _MemKv implements KvBackend {
+class MemKv implements KvBackend {
   final m = <String, String>{};
   @override
   String? get location => null;
@@ -42,7 +42,7 @@ class _Run implements YtRun {
 }
 
 /// Answers like yt-dlp did for real (the fixtures are its saved output).
-class _FakeHost implements YtDlpHost {
+class FakeHost implements YtDlpHost {
   bool installedYet = true;
   final runs = <List<String>>[];
   String? failWith;
@@ -112,7 +112,7 @@ class _FakeHost implements YtDlpHost {
   }
 }
 
-class _FakeAudio implements AudioOut {
+class FakeAudio implements AudioOut {
   final opened = <String>[];
   final _pos = StreamController<Duration>.broadcast();
   final _dur = StreamController<Duration>.broadcast();
@@ -123,12 +123,13 @@ class _FakeAudio implements AudioOut {
   double volume = -1;
 
   void finish() => _done.add(null);
+  void fail(String e) => _err.add(e);
   void at(Duration d) => _pos.add(d);
   void len(Duration d) => _dur.add(d);
   bool stopped = false;
 
   @override
-  Future<void> open(String url, Map<String, String> headers) async {
+  Future<void> open(String url, Map<String, String> headers, {String? segments}) async {
     opened.add(url);
     _playing.add(true);
   }
@@ -233,17 +234,17 @@ void main() {
   });
 
   group('the Music service', () {
-    late _MemKv kv;
-    late _FakeHost host;
-    late _FakeAudio audio;
+    late MemKv kv;
+    late FakeHost host;
+    late FakeAudio audio;
     late MusicService m;
 
     MusicService make() => MusicService(Store(kv), YtDlp(host), audio: () => audio);
 
     setUp(() {
-      kv = _MemKv();
-      host = _FakeHost();
-      audio = _FakeAudio();
+      kv = MemKv();
+      host = FakeHost();
+      audio = FakeAudio();
       m = make();
     });
 
@@ -355,9 +356,9 @@ void main() {
   });
 
   group('more of the Music tab', () {
-    late _MemKv kv;
-    late _FakeHost host;
-    late _FakeAudio audio;
+    late MemKv kv;
+    late FakeHost host;
+    late FakeAudio audio;
     late MusicService m;
     final files = <String>{};
     String? lyricsBody;
@@ -379,9 +380,9 @@ void main() {
         );
 
     setUp(() async {
-      kv = _MemKv();
-      host = _FakeHost();
-      audio = _FakeAudio();
+      kv = MemKv();
+      host = FakeHost();
+      audio = FakeAudio();
       files.clear();
       lyricsBody = null;
       m = make();
@@ -526,9 +527,9 @@ void main() {
   });
 
   group('Local Music, Replay, crossfade and the rest', () {
-    late _MemKv kv;
-    late _FakeHost host;
-    late List<_FakeAudio> players;
+    late MemKv kv;
+    late FakeHost host;
+    late List<FakeAudio> players;
     late MusicService m;
     final files = <String>{};
     var scanned = <String>[];
@@ -540,7 +541,7 @@ void main() {
           Store(kv),
           YtDlp(host),
           audio: () {
-            final a = _FakeAudio();
+            final a = FakeAudio();
             players.add(a);
             return a;
           },
@@ -560,8 +561,8 @@ void main() {
         {'path': path, 'mtime': mtime, 'title': title, 'artist': artist, 'album': album, 'trackNo': no, 'duration': secs * 1000, 'art': null, 'year': 2020};
 
     setUp(() async {
-      kv = _MemKv();
-      host = _FakeHost();
+      kv = MemKv();
+      host = FakeHost();
       players = [];
       files.clear();
       lyricsBodies.clear();
@@ -757,18 +758,18 @@ void main() {
   });
 
   group('with YouTube Music search', () {
-    late _FakeHost host;
+    late FakeHost host;
     late MusicService m;
     final calls = <String>[];
     Map<String, dynamic> ytm(String name) => jsonDecode(fixture('ytm/$name.json')) as Map<String, dynamic>;
 
     setUp(() async {
-      host = _FakeHost();
+      host = FakeHost();
       calls.clear();
       m = MusicService(
-        Store(_MemKv()),
+        Store(MemKv()),
         YtDlp(host),
-        audio: _FakeAudio.new,
+        audio: FakeAudio.new,
         ytm: YtMusic((endpoint, body, {query}) async {
           final params = body['params'] as String?;
           final id = body['browseId'] as String?;

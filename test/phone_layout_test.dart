@@ -42,9 +42,12 @@ import 'package:ink/platform/platform.dart';
 import 'package:ink/screens/filter_panel.dart';
 import 'package:ink/screens/game_look.dart';
 import 'package:ink/screens/game_screen.dart';
+import 'package:ink/screens/pc_games.dart';
+import 'package:ink/games/pc/pc_tuning.dart';
 import 'package:ink/screens/manga_reader_screen.dart';
 import 'package:ink/screens/onboarding_screen.dart';
 import 'package:ink/screens/reader_screen.dart';
+import 'package:ink/screens/settings_screen.dart' show SettingsSectionPage;
 import 'package:ink/screens/source_screen.dart';
 import 'package:ink/sources/filters.dart';
 import 'package:ink/sources/source.dart';
@@ -129,7 +132,7 @@ class _Yt implements YtDlpHost {
 class _Audio implements AudioOut {
   final _playing = StreamController<bool>.broadcast();
   @override
-  Future<void> open(String url, Map<String, String> headers) async => _playing.add(true);
+  Future<void> open(String url, Map<String, String> headers, {String? segments}) async => _playing.add(true);
   @override
   Stream<bool> get playing => _playing.stream;
   @override
@@ -219,7 +222,10 @@ Future<void> _setUp() async {
   App.feeds = FeedSourceService(http, store);
   App.lnRuntime = LnRuntime(http, store);
   App.music = MusicService(store, YtDlp(_Yt()), audio: _Audio.new);
-  App.extensions = _Ext(http, store, settings, LnPlugins(http, store, App.lnRuntime), createBridgeLauncher());
+  App.extensions = _Ext(http, store, settings, LnPlugins(http, store, App.lnRuntime), createBridgeLauncher())
+    // With its notice showing, Browse has the least room.
+    ..bridgeState = BridgeState.failed
+    ..bridgeMessage = _long;
   App.updater = LibraryUpdater(library, App.extensions);
   App.backups = Backups(store, library, settings, App.games, App.addons, App.feeds);
   App.firstRun = FirstRunSetup(store: store, settings: settings, backups: App.backups, addons: App.addons, syncRepositories: () async {});
@@ -382,11 +388,50 @@ void main() {
       for (final it in App.library.all()) {
         await part('${it.entry.kind.name} page', (_) => shell.openEntry(it.entry));
       }
+      for (final s in SettingsSectionPage.titles) {
+        await part('settings: $s', (_) => shell.push(SettingsSectionPage(title: s)));
+      }
+      if (find.text('More').evaluate().isNotEmpty) {
+        await t.tap(find.text('More').last);
+        await part('more', (_) {});
+      }
       await part('addon title', (_) => shell.openEntry(_show));
       await part('source', (_) => shell.push(SourceScreen(source: _ref(MediaKind.novel))));
       await part('search everywhere', (_) => shell.push(const GlobalSearchScreen(kind: MediaKind.novel, query: _long)));
       await part('game', (_) => shell.push(GameScreen(game: _game)));
       await part('game look', (c) => unawaited(showGameLook(c, _game)), typing: true);
+      final pc = App.games.pc
+        ..loaded = true
+        ..device = const PcDevice(gpu: 'Adreno (TM) 740', adreno: 740, vulkan: 103, ramMb: 11500, free: 90 << 30)
+        ..storage = const {'This phone': '/storage/emulated/0', 'Card': '/storage/AAAA-BBBB'};
+      await part('pc games, new', (_) => shell.push(const PcGamesScreen()));
+      pc
+        ..busy = 'Downloading'
+        ..progress = .4;
+      await part('pc games, downloading', (_) => shell.push(const PcGamesScreen()));
+      pc
+        ..busy = null
+        ..installed = true;
+      final windows = Game(id: 'pc:/storage/emulated/0/Games/$_long/game.exe', source: GameSource.pc, name: _long, exe: '/storage/emulated/0/Games/$_long/game.exe');
+      await part('pc games, empty', (_) => shell.push(const PcGamesScreen()));
+      App.games.add(windows);
+      await part('pc games', (_) => shell.push(const PcGamesScreen()));
+      await part('pc game', (_) => shell.push(GameScreen(game: windows)));
+      await part('pc settings', (c) => unawaited(showPcSettings(c, windows)), typing: true);
+      await part('pc settings, all', (c) => unawaited(showPcSettings(c, windows, all: true)));
+      await part('pc trouble', (c) => unawaited(showPcTrouble(c, windows)));
+      await part('pc remove', (c) => unawaited(removePcGame(c, windows)));
+      await part(
+        'pc files',
+        (c) => unawaited(showDialog<String>(
+          context: c,
+          builder: (_) => PcFileBrowser(
+            places: const {'This phone': '/s', 'A Memory Card With a Long Name': '/c', 'Downloads': '/s/Download'},
+            start: '/s/$_long',
+            list: (_) async => (folders: ['/s/$_long/$_long', '/s/b'], programs: [(path: '/s/$_long.exe', size: 9 << 20), (path: '/s/setup.exe', size: 3 << 30), (path: '/s/unins000.exe', size: 1 << 20)]),
+          ),
+        )),
+      );
       await part('feed', (_) => shell.push(const FeedScreen(url: 'https://site.test/feed', title: _long)));
       await part('feeds', (_) => shell.push(const FeedsHomeScreen()));
       await part('filters', (c) => unawaited(showFilterPanel(c, sourceName: _long, current: _filters(), defaults: _filters())), typing: true);
@@ -408,8 +453,13 @@ void main() {
       unawaited(App.music.playList(_tracks, from: _long));
       await t.pumpWidget(app(const Scaffold(body: Column(children: [Expanded(child: MusicScreen()), NowPlayingBar(compact: true)]))));
       await check(t);
-      for (final label in ['Your Library', 'Search', 'Explore', 'Liked Songs', 'Replay', 'Local Music', 'Downloads', 'Queue', 'Lyrics', 'Settings']) {
-        final tab = find.text(label);
+      for (final label in ['Library', 'Search', 'Explore', 'Liked Songs', 'Replay', 'Local Music', 'Downloads', 'Queue', 'Lyrics', 'Recently played', 'Music settings']) {
+        if (!['Library', 'Search', 'Explore'].contains(label)) {
+          if (find.text('More').evaluate().isEmpty) continue; // sideways: the sidebar has them
+          await t.tap(find.text('More').first);
+          await check(t);
+        }
+        final tab = find.descendant(of: find.byType(BottomSheet).evaluate().isEmpty ? find.byType(MusicScreen) : find.byType(BottomSheet), matching: find.text(label));
         if (tab.evaluate().isEmpty) continue;
         problems.add('-- $label');
         final n = problems.length;
