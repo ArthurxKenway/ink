@@ -16,6 +16,7 @@ import 'local_scan.dart' as local;
 import 'mini_player.dart';
 import 'music_models.dart';
 import 'music_service.dart';
+import 'presence/discord_presence.dart';
 import 'music_widgets.dart';
 import 'ytmusic.dart' show YtmShelf;
 

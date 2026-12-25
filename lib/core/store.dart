@@ -194,6 +194,13 @@ class Settings extends ChangeNotifier {
   /// Download new versions of Ink by themselves and install them when Ink closes.
   bool autoUpdate = true;
 
+  /// Show the song that's playing on your Discord profile (computers only). Off until
+  /// you choose it: other people see it.
+  bool discordMusic = false;
+
+  /// The subtitles you keep a source to (source id: language; see sources/subtitled.dart).
+  Map<String, String> sourceSubtitles = {};
+
   /// The last version whose patch notes were shown (see whats_new.dart).
   String? whatsNewSeen;
 
@@ -244,6 +251,11 @@ class Settings extends ChangeNotifier {
     userName = j['userName'] as String?;
     onboarded = j['onboarded'] ?? true;
     autoUpdate = j['autoUpdate'] ?? true;
+    discordMusic = j['discordMusic'] ?? false;
+    sourceSubtitles = {
+      if (j['sourceSubtitles'] is Map)
+        for (final e in (j['sourceSubtitles'] as Map).entries) '${e.key}': '${e.value}',
+    };
     whatsNewSeen = j['whatsNewSeen'] as String?;
     mangaMode = j['mangaMode'] as String? ?? 'strip';
     mangaWidth = (j['mangaWidth'] as num?)?.toDouble() ?? 900;
@@ -286,6 +298,8 @@ class Settings extends ChangeNotifier {
           'userName': userName,
           'onboarded': onboarded,
           'autoUpdate': autoUpdate,
+          'discordMusic': discordMusic,
+          'sourceSubtitles': sourceSubtitles,
           'whatsNewSeen': whatsNewSeen,
           'mangaMode': mangaMode,
           'mangaWidth': mangaWidth,

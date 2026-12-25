@@ -397,6 +397,8 @@ void main() {
       }
       await part('addon title', (_) => shell.openEntry(_show));
       await part('source', (_) => shell.push(SourceScreen(source: _ref(MediaKind.novel))));
+      App.settings.sourceSubtitles['src-anime'] = 'Indonesian';
+      await part('subtitle choices', (_) => shell.push(SourceScreen(source: _ref(MediaKind.anime))));
       await part('search everywhere', (_) => shell.push(const GlobalSearchScreen(kind: MediaKind.novel, query: _long)));
       await part('game', (_) => shell.push(GameScreen(game: _game)));
       await part('game look', (c) => unawaited(showGameLook(c, _game)), typing: true);

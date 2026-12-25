@@ -29,6 +29,20 @@ class PatchChange {
 /// pubspec.yaml has none.
 const patchNotes = [
   PatchNotes(
+    '1.3.0',
+    headline: 'Subtitled videos first',
+    intro: 'Some sources have the same video with and without subtitles. Now you can keep to the ones you can follow.',
+    open: Destination.browse,
+    changes: [
+      PatchChange(Icons.subtitles_rounded, 'Pick your subtitles',
+          'When a source has subtitled versions, buttons above its list show only those, in the language you want. Ink uses the site’s own filter when it has one, and goes by the titles when it doesn’t.'),
+      PatchChange(Icons.push_pin_rounded, 'Remembered for each source',
+          'Your choice is still there the next time you open that source. “All videos” brings everything back.'),
+      PatchChange(Icons.play_circle_rounded, 'Plays the subtitled version',
+          'When one video comes both ways, the player starts with the subtitled one. The other is still in its options.'),
+    ],
+  ),
+  PatchNotes(
     '1.2.0',
     headline: 'PC games on your phone',
     intro: 'Ink for Android can now play Windows games, right on the phone, without streaming from a computer.',

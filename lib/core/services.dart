@@ -13,6 +13,7 @@ import '../ln/ln_plugins.dart';
 import '../ln/ln_runtime.dart';
 import '../music/music_service.dart';
 import '../music/yt_dlp.dart';
+import '../music/presence/discord_presence.dart';
 import '../music/yt_streams.dart';
 import '../music/ytmusic.dart';
 import '../music/yt_dlp_host.dart';
@@ -94,6 +95,10 @@ class App {
         return r.status == 200 ? r.decode() : null;
       }),
     );
+    if (discordAvailable) {
+      final discord = DiscordPresence(music, enabled: () => settings.discordMusic)..start();
+      settings.addListener(discord.changed);
+    }
     extensions = Extensions(http, store, settings, LnPlugins(http, store, lnRuntime), createBridgeLauncher());
     updater = LibraryUpdater(library, extensions);
     backups = Backups(store, library, settings, games, addons, feeds)..start();

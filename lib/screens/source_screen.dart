@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../core/services.dart';
 import '../sources/filters.dart';
 import '../sources/source.dart';
+import '../sources/subtitled.dart';
 import '../theme/ink_theme.dart';
 import '../ui/cover.dart';
 import '../ui/primitives.dart';
@@ -76,14 +77,84 @@ class _SourceScreenState extends State<SourceScreen> {
   List<SourceFilter> _filters = const [];
   int get _active => activeFilterCount(_filters, _defaults);
 
+  /// The subtitles asked for, or null for everything.
+  String? _subs;
+
+  /// The source's own ways to ask for them, and the ones named by what has loaded.
+  List<SubtitleOption> _subOptions = const [];
+  final Set<String> _subsSeen = {};
+
+  /// Pages in a row that had nothing with [_subs]: after a while Ink stops looking by itself.
+  int _dry = 0;
+  static const _dryLimit = 8;
+
+  SubtitleOption? get _subOption => _subOptions.where((o) => o.language == _subs).firstOrNull;
+
+  /// The site itself is picking them out.
+  bool get _siteFilters => mode == _Mode.filtered && (_subOption?.isOn(_filters) ?? false);
+
+  List<Entry> get _visible {
+    final want = _subs;
+    if (want == null) return _items;
+    // Some sources forget their filters during a search, so there the names count when they say anything.
+    if (_siteFilters && (query.isEmpty || !hasSubtitles(_subsSeen, want))) return _items;
+    return [for (final e in _items) if (hasSubtitles(subtitlesOf(e), want)) e];
+  }
+
+  List<String> get _subChoices {
+    if (widget.source.kind != MediaKind.anime) return const [];
+    final all = {for (final o in _subOptions) o.language, ..._subsSeen, ?_subs};
+    if (_subOptions.isEmpty && all.length > 1) all.add(anySubs);
+    int rank(String l) => l == anySubs ? 0 : (l == 'English' ? 1 : 2);
+    return all.toList()..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : a.compareTo(b));
+  }
+
+  void _pickSubs(String? want) {
+    if (want == _subs) return;
+    App.settings.update((s) => want == null ? s.sourceSubtitles.remove(widget.source.id) : s.sourceSubtitles[widget.source.id] = want);
+    final asked = _siteFilters;
+    if (asked) _subOption!.turnOff(_filters, _defaults);
+    _subs = want;
+    _dry = 0;
+    if (_applySubs() || asked) {
+      _reset();
+    } else {
+      setState(() {});
+      _fill();
+    }
+  }
+
+  /// Asks the site for [_subs] if it can. Leaves the filtered view when no filter is left.
+  bool _applySubs() {
+    final o = _subOption;
+    if (o != null) {
+      o.turnOn(_filters);
+      mode = _Mode.filtered;
+      return true;
+    }
+    if (mode == _Mode.filtered && _active == 0) mode = query.isEmpty ? _Mode.popular : _Mode.search;
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
     _scroll.addListener(() {
       if (_scroll.position.extentAfter < 600) _loadMore();
     });
-    _reset();
-    _loadFilters();
+    if (widget.source.kind == MediaKind.anime) _subs = App.settings.sourceSubtitles[widget.source.id];
+    if (_subs == null) {
+      _reset();
+      _loadFilters();
+    } else {
+      // The source's own filter decides what to ask for, so it comes first.
+      _loading = true;
+      _loadFilters().then((_) {
+        if (!mounted) return;
+        _applySubs();
+        _reset();
+      });
+    }
   }
 
   Future<void> _loadFilters() async {
@@ -94,6 +165,7 @@ class _SourceScreenState extends State<SourceScreen> {
       setState(() {
         _defaults = d;
         _filters = [for (final f in d) f.clone()];
+        _subOptions = widget.source.kind == MediaKind.anime ? subtitleOptions(d) : const [];
       });
     } catch (_) {
       // No filters is a fine answer; the catalogue still works.
@@ -109,7 +181,12 @@ class _SourceScreenState extends State<SourceScreen> {
       appliesToSearch: _source?.filtersApplyToSearch ?? true,
     );
     if (r == null || !mounted) return;
+    final asked = _siteFilters;
     _filters = r;
+    // The same choice is in that list: keep the two in step.
+    final on = _subOptions.where((o) => o.isOn(r)).firstOrNull;
+    if (on != null) _subs = on.language;
+    if (on == null && asked) _subs = null;
     if (_active > 0) {
       // Filters win over a search the source can't combine them with.
       if (!(_source?.filtersApplyToSearch ?? true)) {
@@ -134,6 +211,7 @@ class _SourceScreenState extends State<SourceScreen> {
     _generation++;
     setState(() {
       _items.clear();
+      _dry = 0;
       _seen.clear();
       _page = 0;
       _hasNext = true;
@@ -143,8 +221,13 @@ class _SourceScreenState extends State<SourceScreen> {
     _loadMore();
   }
 
+  /// Loads until the window is full.
+  void _fill() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients && _scroll.position.maxScrollExtent < 200) _loadMore();
+      });
+
   Future<void> _loadMore() async {
-    if (_loading || !_hasNext || _error != null) return;
+    if (_loading || !_hasNext || _error != null || _dry >= _dryLimit) return;
     final gen = _generation;
     setState(() => _loading = true);
     try {
@@ -159,16 +242,18 @@ class _SourceScreenState extends State<SourceScreen> {
       if (gen != _generation || !mounted) return;
       final fresh = res.entries.where((e) => _seen.add(e.path)).toList();
       setState(() {
+        final before = _visible.length;
         _items.addAll(fresh);
+        for (final e in fresh) {
+          _subsSeen.addAll(subtitlesOf(e));
+        }
+        _dry = _visible.length > before ? 0 : _dry + 1;
         _page = next;
         // Some sources repeat the last page forever; stop when nothing new arrives.
         _hasNext = res.hasNextPage && fresh.isNotEmpty;
         _loading = false;
       });
-      // Fill tall windows.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scroll.hasClients && _scroll.position.maxScrollExtent < 200) _loadMore();
-      });
+      _fill();
     } catch (e) {
       if (gen != _generation || !mounted) return;
       setState(() {
@@ -181,6 +266,16 @@ class _SourceScreenState extends State<SourceScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.ink;
+    final items = _visible, choices = _subChoices;
+    final stopped = _dry >= _dryLimit && _hasNext && !_loading;
+    final lookFurther = InkButton(
+      label: 'Look further',
+      icon: Icons.search_rounded,
+      onPressed: () {
+        _dry = 0;
+        _loadMore();
+      },
+    );
     return CustomScrollView(
       controller: _scroll,
       slivers: [
@@ -229,6 +324,11 @@ class _SourceScreenState extends State<SourceScreen> {
               value: mode,
               onChanged: (m) {
                 if (m == mode) return;
+                if (_siteFilters) {
+                  // Popular and Latest come without the site's filters.
+                  _subOption!.turnOff(_filters, _defaults);
+                  _subs = null;
+                }
                 mode = m;
                 _reset();
               },
@@ -236,8 +336,34 @@ class _SourceScreenState extends State<SourceScreen> {
           ),
         ),
         SliverToBoxAdapter(child: Padding(padding: EdgeInsets.symmetric(horizontal: Gap.page), child: Divider(color: p.hairline))),
-        if (_items.isEmpty && _error != null)
+        if (choices.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(Gap.page, Gap.md, Gap.page, 0),
+              child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Icon(Icons.subtitles_rounded, size: 18, color: p.inkMuted),
+                for (final c in <String?>[null, ...choices])
+                  ChoicePill(
+                    label: c == null ? 'All videos' : (c == anySubs ? 'Subtitled' : '$c subtitles'),
+                    selected: _subs == c,
+                    onTap: () => _pickSubs(c),
+                  ),
+              ]),
+            ),
+          ),
+        if (items.isEmpty && _error != null)
           SliverFillRemaining(hasScrollBody: false, child: ErrorNotice(error: _error!, onRetry: _reset))
+        else if (_subs != null && items.isEmpty && !_loading && (stopped || !_hasNext))
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Notice(
+              title: stopped ? 'No subtitled videos so far' : 'No subtitled videos here',
+              body: stopped
+                  ? 'None of the ${_items.length} videos Ink looked through are marked as subtitled.'
+                  : 'Nothing in this list is marked with these subtitles.',
+              action: stopped ? lookFurther : InkButton(label: 'Show all videos', onPressed: () => _pickSubs(null)),
+            ),
+          )
         else if (_items.isEmpty && !_loading && !_hasNext)
           SliverFillRemaining(
             hasScrollBody: false,
@@ -256,10 +382,10 @@ class _SourceScreenState extends State<SourceScreen> {
             padding: EdgeInsets.fromLTRB(Gap.page, Gap.xl, Gap.page, Gap.lg),
             sliver: SliverGrid.builder(
               gridDelegate: coverGridDelegate(),
-              itemCount: _items.length + (_loading ? 12 : 0),
+              itemCount: items.length + (_loading ? 12 : 0),
               itemBuilder: (context, i) {
-                if (i >= _items.length) return const _TileSkeleton();
-                final e = _items[i];
+                if (i >= items.length) return const _TileSkeleton();
+                final e = items[i];
                 return ListenableBuilder(
                   listenable: App.library,
                   builder: (context, _) => CoverTile(
@@ -272,7 +398,8 @@ class _SourceScreenState extends State<SourceScreen> {
               },
             ),
           ),
-        if (_items.isNotEmpty && _error != null)
+        if (items.isNotEmpty && stopped) SliverToBoxAdapter(child: Center(child: lookFurther)),
+        if (items.isNotEmpty && _error != null)
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.only(bottom: Gap.page),

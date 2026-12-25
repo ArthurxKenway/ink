@@ -12,6 +12,7 @@ import '../addons/local_stream_engine.dart';
 import '../core/models.dart';
 import '../core/services.dart';
 import '../sources/source.dart';
+import '../sources/subtitled.dart';
 import '../theme/ink_theme.dart';
 import '../ui/brand.dart';
 import '../ui/primitives.dart';
@@ -125,7 +126,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (!mounted || i != index) return;
       if (list.isEmpty) throw InkException('No playable videos for this episode.');
-      if (widget.resolve == null) list.sort((a, b) => _q(b.quality).compareTo(_q(a.quality)));
+      if (widget.resolve == null) {
+        // Kept to subtitled videos in this source: start with that version, if there is one.
+        final subs = App.settings.sourceSubtitles[widget.entry.sourceId];
+        int subbed(VideoStream v) => subs != null && hasSubtitles(subtitlesNamed(v.quality), subs) ? 1 : 0;
+        list.sort((a, b) => subbed(a) != subbed(b) ? subbed(b) - subbed(a) : _q(b.quality).compareTo(_q(a.quality)));
+      }
       final saved = App.library[widget.entry.key]?.progress[unit.path];
       setState(() {
         streams = list;

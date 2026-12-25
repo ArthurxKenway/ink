@@ -346,6 +346,15 @@ class _SettingsState extends State<_Settings> {
           },
         ),
       ),
+      if (discordAvailable)
+        row(
+          'Show on Discord',
+          'Puts the song, artist and cover on your Discord profile while music plays. Discord has to be open on this computer.',
+          ListenableBuilder(
+            listenable: App.settings,
+            builder: (context, _) => InkSwitch(value: App.settings.discordMusic, onChanged: (v) => App.settings.update((s) => s.discordMusic = v)),
+          ),
+        ),
       section('Equalizer'),
       row('Equalizer', 'Shape the sound with presets or your own settings.', InkSwitch(value: m.eqOn, onChanged: (v) => m.setEq(on: v))),
       AnimatedOpacity(
