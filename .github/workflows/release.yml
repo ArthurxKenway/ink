@@ -181,9 +181,20 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: No signing key
+      # Without the key here, the APK comes from the computer that has it: tools/publish_apk.sh
+      # puts it on the `apk` branch. Only the one for this version is used.
+      - name: Take the APK built elsewhere
         if: env.KEYSTORE == ''
-        run: echo "::warning::No APK in this release. Add the ANDROID_KEYSTORE_* secrets (docs/android-release.md)."
+        run: |
+          name="Ink-$VERSION-android-arm64.apk"
+          mkdir -p out
+          if git fetch --depth 1 origin apk && git cat-file -e "FETCH_HEAD:$name"; then
+            for f in $(git ls-tree --name-only FETCH_HEAD); do git show "FETCH_HEAD:$f" > "out/$f"; done
+            (cd out && sha256sum -c "$name.sha256")
+          else
+            echo "::warning::No APK in this release. Run tools/publish_apk.sh first, or add the ANDROID_KEYSTORE_* secrets (docs/android-release.md)."
+            echo "No APK for $VERSION" > out/none.txt
+          fi
 
       - uses: actions/setup-java@v5
         if: env.KEYSTORE != ''
@@ -234,7 +245,6 @@ jobs:
           bash tools/build_android_cloudstream_addon.sh out/ink-cloudstream-android.jar
 
       - uses: actions/upload-artifact@v4
-        if: env.KEYSTORE != ''
         with:
           name: android
           path: out/*
@@ -261,6 +271,7 @@ jobs:
           if ls dist/Ink-*-android-arm64.apk >/dev/null 2>&1; then
             cp dist/Ink-*-android-arm64.apk dist/Ink-android-arm64.apk
           fi
+          rm -f dist/none.txt
           ls -l dist
           gh release create "v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" --title "Ink $VERSION" --generate-notes --target "$GITHUB_SHA"

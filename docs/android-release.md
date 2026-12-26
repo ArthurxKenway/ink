@@ -53,7 +53,18 @@ The Release workflow builds the APK along with the Windows and Linux versions wh
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\ink-release.jks")) | Set-Clipboard
 ```
 
-Without them the release still goes out, only without an APK.
+Without them, build the APK on the computer that has the key (step 2) and hand it over before
+pushing the new version. The workflow then puts it in the release:
+
+```powershell
+bash tools/publish_apk.sh dist/Ink-<version>-android-arm64.apk
+```
+
+Without either, the release still goes out, only without an APK.
+
+**Releases from 1.3.1 on are signed with this computer's debug key**, `~/.android/debug.keystore`,
+because the copies already on phones are. Keep a backup of that file: it is the signing key now.
+Changing to another key means everyone uninstalls Ink first.
 
 The number after `+` in the version (`1.1.0+16`) must go up with every release: Android refuses an update with a lower one.
 

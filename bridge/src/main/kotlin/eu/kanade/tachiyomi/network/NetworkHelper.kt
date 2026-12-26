@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.network
 
 import app.ink.bridge.BridgeEnv
 import android.content.Context
+import eu.kanade.tachiyomi.network.interceptor.Adjust
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
@@ -27,7 +28,9 @@ class NetworkHelper(context: Context) {
             .readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(2, TimeUnit.MINUTES)
             .cache(Cache(File(context.cacheDir, "network_cache"), 5L * 1024 * 1024))
+            .eventListenerFactory(Adjust.listener)
             .addInterceptor(UncaughtExceptionInterceptor())
+            .addInterceptor(Adjust.interceptor)
             .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
             .addInterceptor(BrotliInterceptor)
 

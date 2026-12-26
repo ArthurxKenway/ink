@@ -72,7 +72,8 @@ class _SourceScreenState extends State<SourceScreen> {
   final _scroll = ScrollController();
   late final _searchCtl = TextEditingController(text: widget.query ?? '');
 
-  /// The source's filters as it ships them, and as currently applied.
+  /// The source's filters as it ships them, and as currently applied. The subtitles it can
+  /// filter by aren't in there: that's [_subs], which goes on top of any list.
   List<SourceFilter> _defaults = const [];
   List<SourceFilter> _filters = const [];
   int get _active => activeFilterCount(_filters, _defaults);
@@ -90,21 +91,47 @@ class _SourceScreenState extends State<SourceScreen> {
 
   SubtitleOption? get _subOption => _subOptions.where((o) => o.language == _subs).firstOrNull;
 
-  /// The site itself is picking them out.
-  bool get _siteFilters => mode == _Mode.filtered && (_subOption?.isOn(_filters) ?? false);
+  /// How to ask the site for subtitles its extension has no filter for.
+  late final Map<String, Map<String, dynamic>> _site = widget.source.kind == MediaKind.anime ? siteSubtitles(widget.source) : const {};
+
+  bool get _searchTakesFilters => _source?.filtersApplyToSearch ?? true;
+
+  /// The source's own filter is picking them out.
+  bool get _ownFilter => _subOption != null && (query.isEmpty || _searchTakesFilters);
+
+  /// The lists to choose from. A source's own subtitle filter only goes with Popular and
+  /// Latest when it can sort by them; when it can't, there is just the one subtitled list.
+  Map<_Mode, String> get _tabs {
+    bool sorts(bool popular) => _subOption == null || sortFilters([for (final f in _defaults) f.clone()], popular: popular);
+    final latest = widget.source.supportsLatest && sorts(false), popular = sorts(true);
+    return {
+      if (popular || !latest) _Mode.popular: popular ? 'Popular' : 'Subtitled',
+      if (latest) _Mode.latest: 'Latest',
+      if (mode == _Mode.search) _Mode.search: '“$query”',
+      if (mode == _Mode.filtered) _Mode.filtered: query.isEmpty ? 'Filtered' : 'Filtered “$query”',
+    };
+  }
+
+  /// [from] with the subtitle choice on, as the source's own filter takes it.
+  List<SourceFilter> _withSubs(List<SourceFilter> from) {
+    final all = [for (final f in from) f.clone()];
+    _subOption?.turnOn(all);
+    return all;
+  }
 
   List<Entry> get _visible {
     final want = _subs;
-    if (want == null) return _items;
+    // What the site picks out is right even when a video's name and link don't say so.
+    if (want == null || _site.containsKey(want)) return _items;
     // Some sources forget their filters during a search, so there the names count when they say anything.
-    if (_siteFilters && (query.isEmpty || !hasSubtitles(_subsSeen, want))) return _items;
+    if (_ownFilter && (query.isEmpty || !hasSubtitles(_subsSeen, want))) return _items;
     return [for (final e in _items) if (hasSubtitles(subtitlesOf(e), want)) e];
   }
 
   List<String> get _subChoices {
     if (widget.source.kind != MediaKind.anime) return const [];
-    final all = {for (final o in _subOptions) o.language, ..._subsSeen, ?_subs};
-    if (_subOptions.isEmpty && all.length > 1) all.add(anySubs);
+    final all = {for (final o in _subOptions) o.language, ..._site.keys, ..._subsSeen, ?_subs};
+    if (_subOptions.isEmpty && _site.isEmpty && all.length > 1) all.add(anySubs);
     int rank(String l) => l == anySubs ? 0 : (l == 'English' ? 1 : 2);
     return all.toList()..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : a.compareTo(b));
   }
@@ -112,28 +139,15 @@ class _SourceScreenState extends State<SourceScreen> {
   void _pickSubs(String? want) {
     if (want == _subs) return;
     App.settings.update((s) => want == null ? s.sourceSubtitles.remove(widget.source.id) : s.sourceSubtitles[widget.source.id] = want);
-    final asked = _siteFilters;
-    if (asked) _subOption!.turnOff(_filters, _defaults);
+    final asked = _ownFilter || _site.containsKey(_subs);
     _subs = want;
     _dry = 0;
-    if (_applySubs() || asked) {
+    if (asked || _ownFilter || _site.containsKey(want)) {
       _reset();
     } else {
       setState(() {});
       _fill();
     }
-  }
-
-  /// Asks the site for [_subs] if it can. Leaves the filtered view when no filter is left.
-  bool _applySubs() {
-    final o = _subOption;
-    if (o != null) {
-      o.turnOn(_filters);
-      mode = _Mode.filtered;
-      return true;
-    }
-    if (mode == _Mode.filtered && _active == 0) mode = query.isEmpty ? _Mode.popular : _Mode.search;
-    return false;
   }
 
   @override
@@ -150,9 +164,7 @@ class _SourceScreenState extends State<SourceScreen> {
       // The source's own filter decides what to ask for, so it comes first.
       _loading = true;
       _loadFilters().then((_) {
-        if (!mounted) return;
-        _applySubs();
-        _reset();
+        if (mounted) _reset();
       });
     }
   }
@@ -176,20 +188,24 @@ class _SourceScreenState extends State<SourceScreen> {
     final r = await showFilterPanel(
       context,
       sourceName: widget.source.name,
-      current: _filters,
+      current: _withSubs(_filters),
       defaults: _defaults,
       appliesToSearch: _source?.filtersApplyToSearch ?? true,
     );
     if (r == null || !mounted) return;
-    final asked = _siteFilters;
-    _filters = r;
-    // The same choice is in that list: keep the two in step.
+    // The subtitle choice is in that list too: take it out, and keep the two in step.
     final on = _subOptions.where((o) => o.isOn(r)).firstOrNull;
-    if (on != null) _subs = on.language;
-    if (on == null && asked) _subs = null;
+    if (on != null || _subOption != null) {
+      _subs = on?.language;
+      App.settings.update((s) => on == null ? s.sourceSubtitles.remove(widget.source.id) : s.sourceSubtitles[widget.source.id] = on.language);
+      for (final o in _subOptions) {
+        if (o.isOn(r)) o.turnOff(r, _defaults);
+      }
+    }
+    _filters = r;
     if (_active > 0) {
       // Filters win over a search the source can't combine them with.
-      if (!(_source?.filtersApplyToSearch ?? true)) {
+      if (!_searchTakesFilters) {
         query = '';
         _searchCtl.clear();
       }
@@ -209,6 +225,7 @@ class _SourceScreenState extends State<SourceScreen> {
 
   void _reset() {
     _generation++;
+    if (!_tabs.containsKey(mode)) mode = _tabs.keys.first;
     setState(() {
       _items.clear();
       _dry = 0;
@@ -219,6 +236,12 @@ class _SourceScreenState extends State<SourceScreen> {
       _loading = false;
     });
     _loadMore();
+  }
+
+  /// The filters may have failed to load for the same reason.
+  void _retry() {
+    if (_defaults.isEmpty) _loadFilters();
+    _reset();
   }
 
   /// Loads until the window is full.
@@ -233,11 +256,27 @@ class _SourceScreenState extends State<SourceScreen> {
     try {
       final s = _source ??= await App.extensions.source(widget.source.id);
       final next = _page + 1;
-      final res = switch (mode) {
-        _Mode.popular => await s.popular(next),
-        _Mode.latest => await s.latest(next),
-        _Mode.search => await s.search(query, next),
-        _Mode.filtered => await s.filtered(query, _filters, next),
+      final how = _site[_subs];
+      final own = _subOption != null;
+      // Popular and Latest through the source's own filter: its subtitled videos, sorted that way.
+      List<SourceFilter> sorted({required bool popular}) {
+        final f = _withSubs(_defaults);
+        sortFilters(f, popular: popular);
+        return f;
+      }
+
+      final res = await switch (mode) {
+        _Mode.popular when how != null => s.adjusted(SourceList.popular, how, next),
+        _Mode.latest when how != null => s.adjusted(SourceList.latest, how, next),
+        _Mode.search when how != null => s.adjusted(SourceList.search, how, next, query: query),
+        _Mode.filtered when how != null => s.adjusted(SourceList.search, how, next, query: query, filters: _filters),
+        _Mode.popular when own => s.filtered('', sorted(popular: true), next),
+        _Mode.latest when own => s.filtered('', sorted(popular: false), next),
+        _Mode.search when own && s.filtersApplyToSearch => s.filtered(query, _withSubs(_filters), next),
+        _Mode.popular => s.popular(next),
+        _Mode.latest => s.latest(next),
+        _Mode.search => s.search(query, next),
+        _Mode.filtered => s.filtered(query, _withSubs(_filters), next),
       };
       if (gen != _generation || !mounted) return;
       final fresh = res.entries.where((e) => _seen.add(e.path)).toList();
@@ -291,7 +330,7 @@ class _SourceScreenState extends State<SourceScreen> {
                 onSubmitted: (q) {
                   query = q.trim();
                   // A search keeps the filters when the source can combine them.
-                  final keep = _active > 0 && (query.isEmpty || (_source?.filtersApplyToSearch ?? true));
+                  final keep = _active > 0 && (query.isEmpty || _searchTakesFilters);
                   mode = keep ? _Mode.filtered : (query.isEmpty ? _Mode.popular : _Mode.search);
                   _reset();
                 },
@@ -315,20 +354,14 @@ class _SourceScreenState extends State<SourceScreen> {
               ],
             ]),
             bottom: TextTabs<_Mode>(
-              items: {
-                _Mode.popular: 'Popular',
-                if (widget.source.supportsLatest) _Mode.latest: 'Latest',
-                if (mode == _Mode.search) _Mode.search: '“$query”',
-                if (mode == _Mode.filtered) _Mode.filtered: query.isEmpty ? 'Filtered' : 'Filtered “$query”',
-              },
+              items: _tabs,
               value: mode,
               onChanged: (m) {
                 if (m == mode) return;
-                if (_siteFilters) {
-                  // Popular and Latest come without the site's filters.
-                  _subOption!.turnOff(_filters, _defaults);
-                  _subs = null;
-                }
+                // Popular and Latest are the whole list again (the subtitle choice stays).
+                query = '';
+                _searchCtl.clear();
+                _filters = [for (final f in _defaults) f.clone()];
                 mode = m;
                 _reset();
               },
@@ -352,7 +385,7 @@ class _SourceScreenState extends State<SourceScreen> {
             ),
           ),
         if (items.isEmpty && _error != null)
-          SliverFillRemaining(hasScrollBody: false, child: ErrorNotice(error: _error!, onRetry: _reset))
+          SliverFillRemaining(hasScrollBody: false, child: ErrorNotice(error: _error!, onRetry: _retry))
         else if (_subs != null && items.isEmpty && !_loading && (stopped || !_hasNext))
           SliverFillRemaining(
             hasScrollBody: false,
@@ -360,7 +393,11 @@ class _SourceScreenState extends State<SourceScreen> {
               title: stopped ? 'No subtitled videos so far' : 'No subtitled videos here',
               body: stopped
                   ? 'None of the ${_items.length} videos Ink looked through are marked as subtitled.'
-                  : 'Nothing in this list is marked with these subtitles.',
+                  : query.isNotEmpty
+                      ? 'Nothing found for “$query” has these subtitles.'
+                      : mode == _Mode.filtered
+                          ? 'Nothing that matches these filters has these subtitles.'
+                          : 'Nothing in this list has these subtitles.',
               action: stopped ? lookFurther : InkButton(label: 'Show all videos', onPressed: () => _pickSubs(null)),
             ),
           )

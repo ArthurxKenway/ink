@@ -199,6 +199,15 @@ class AniyomiSource extends AnimeSource {
       _page(await _client.source(_sid, 'search', body: {'query': query, 'page': page}));
 
   @override
+  Future<CatalogPage> adjusted(SourceList list, Map<String, dynamic> adjust, int page, {String query = '', List<SourceFilter>? filters}) async =>
+      _page(await _client.source(_sid, list.name, body: {
+        'page': page,
+        'adjust': adjust,
+        if (list == SourceList.search) 'query': query,
+        if (list == SourceList.search && filters != null) 'filters': aniyomiFiltersJson(filters),
+      }));
+
+  @override
   Future<List<SourceFilter>> filters() async => parseAniyomiFilters(await _client.source(_sid, 'filters'));
 
   @override

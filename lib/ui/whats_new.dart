@@ -29,6 +29,22 @@ class PatchChange {
 /// pubspec.yaml has none.
 const patchNotes = [
   PatchNotes(
+    '1.3.1',
+    headline: 'Subtitles, your way',
+    intro: 'The subtitle buttons now work together with everything else on a source’s page.',
+    open: Destination.browse,
+    changes: [
+      PatchChange(Icons.local_fire_department_rounded, 'Popular or newest, with subtitles',
+          'Pick your subtitles, then switch between Popular and Latest. Your choice stays on when the source can sort that way.'),
+      PatchChange(Icons.tune_rounded, 'Categories and sorting too',
+          'Open Filters to narrow the subtitled videos down, instead of getting one long list.'),
+      PatchChange(Icons.search_rounded, 'Search only subtitled videos',
+          'With subtitles picked, a search finds videos that have them. Some searches that used to fail with an error now work as well.'),
+      PatchChange(Icons.subtitles_rounded, 'On more sources',
+          'Some sources have subtitled videos but never said so to Ink. The buttons now show there from the start.'),
+    ],
+  ),
+  PatchNotes(
     '1.3.0',
     headline: 'Subtitled videos first',
     intro: 'Some sources have the same video with and without subtitles. Now you can keep to the ones you can follow.',

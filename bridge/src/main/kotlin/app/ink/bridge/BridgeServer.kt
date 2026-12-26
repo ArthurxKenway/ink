@@ -3,6 +3,7 @@ package app.ink.bridge
 import app.ink.bridge.compat.AndroidHost
 import app.ink.bridge.shosetsu.ShosetsuExtension
 import app.ink.bridge.shosetsu.ShosetsuManager
+import eu.kanade.tachiyomi.network.interceptor.Adjust
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
@@ -412,6 +413,16 @@ class BridgeServer(
             when ("$method $op") {
                 "GET popular" -> source.getPopularAnime(page(ex)).toJson()
 
+                // The same lists, with what Ink asks the site for on top (see Adjust).
+                "POST popular", "POST latest" -> {
+                    val b = bodyObject(ex)
+                    val p = (b["page"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(1) ?: 1
+                    if (op == "latest" && !source.supportsLatest) throw BridgeError(404, "notfound", "${source.name} has no latest list")
+                    Adjust.using(b["adjust"] as? JsonObject) {
+                        if (op == "latest") source.getLatestUpdates(p) else source.getPopularAnime(p)
+                    }.toJson()
+                }
+
                 "GET latest" -> {
                     if (!source.supportsLatest) throw BridgeError(404, "notfound", "${source.name} has no latest list")
                     source.getLatestUpdates(page(ex)).toJson()
@@ -423,7 +434,7 @@ class BridgeServer(
                     val p = (b["page"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(1) ?: 1
                     val filters = source.getFilterList()
                     (b["filters"] as? JsonArray)?.let { filters.applyJson(it) }
-                    source.getSearchAnime(p, q, filters).toJson()
+                    Adjust.using(b["adjust"] as? JsonObject) { source.getSearchAnime(p, q, filters) }.toJson()
                 }
 
                 "GET filters" -> source.getFilterList().toJson()

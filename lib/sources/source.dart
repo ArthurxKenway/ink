@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import '../core/models.dart';
 import 'filters.dart';
 
+enum SourceList { popular, latest, search }
+
 /// One browsable content source, novel or anime.
 abstract class InkSource {
   SourceRef get ref;
@@ -16,6 +18,11 @@ abstract class InkSource {
 
   /// Browse or search with [filters] applied.
   Future<CatalogPage> filtered(String query, List<SourceFilter> filters, int page) => search(query, page);
+
+  /// [list] with [adjust] on top: what to ask the site for that the source has no filter for
+  /// (see `siteSubtitles`). [query] and [filters] go with a search.
+  Future<CatalogPage> adjusted(SourceList list, Map<String, dynamic> adjust, int page, {String query = '', List<SourceFilter>? filters}) =>
+      throw UnsupportedError('This source can’t be adjusted');
 
   /// Whether filters still apply when there is a search query (LNReader: no).
   bool get filtersApplyToSearch => true;

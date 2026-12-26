@@ -71,6 +71,40 @@ Set<String> subtitlesOf(Entry e) {
 
 bool hasSubtitles(Set<String> found, String wanted) => wanted == anySubs ? found.isNotEmpty : found.contains(wanted);
 
+/// Sites that can pick out subtitled videos although their extension has no filter for it,
+/// by language: how to change the extension's requests so the site does (see the bridge's
+/// Adjust). It goes with the site's lists, categories, sorting and search alike.
+Map<String, Map<String, dynamic>> siteSubtitles(SourceRef source) {
+  final site = '${source.name} ${Uri.tryParse(source.site ?? '')?.host ?? ''}'.toLowerCase();
+  if (!site.contains('missav')) return const {};
+  Map<String, dynamic> only(String l) => {
+        // Its Popular and Latest lists can't be filtered, but the subtitled list can be sorted the same ways.
+        'paths': {'en/today-hot': 'en/$l-subtitle?sort=today_views', 'en/new': 'en/$l-subtitle?sort=published_at'},
+        'query': {'filters': '$l-subtitle'},
+        'search': {'filter': "'has_${l}_subtitle'"},
+      };
+  return {'English': only('english'), 'Chinese': only('chinese')};
+}
+
+/// Sets the source's own sorting to its most popular or newest first. False when it has none.
+bool sortFilters(List<SourceFilter> filters, {required bool popular}) {
+  final sorts = RegExp(r'sort|order', caseSensitive: false);
+  final wanted = popular
+      ? [RegExp(r'popular|trending|\bhot\b', caseSensitive: false), RegExp(r'view|watched', caseSensitive: false)]
+      : [RegExp(r'latest|newest|recent', caseSensitive: false), RegExp(r'\bnew\b|updated?|added|released?|\bdate\b', caseSensitive: false)];
+  for (final f in filters) {
+    if (f.type != FilterType.sort && !(f.type == FilterType.select && sorts.hasMatch(f.name))) continue;
+    for (final w in wanted) {
+      final i = f.options.indexWhere(w.hasMatch);
+      if (i < 0) continue;
+      f.index = i;
+      f.ascending = false;
+      return true;
+    }
+  }
+  return false;
+}
+
 /// A choice in a source's own filters that asks its site for subtitled videos.
 class SubtitleOption {
   const SubtitleOption(this.language, this.filter, {this.child, this.option});
