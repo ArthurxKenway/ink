@@ -17,7 +17,7 @@ class PlayerPrefs {
   /// A subtitle language or name you picked ("English", "eng"), 'off', or null for the default.
   String? subtitle;
   String? audio;
-  double subScale = 1, speed = 1;
+  double subScale = 1, speed = 1, volume = 100;
 
   /// Subtitle timing for the video playing now (not remembered).
   double subDelay = 0;
@@ -32,9 +32,10 @@ class PlayerPrefs {
     audio = j['audio'] as String?;
     subScale = (j['subScale'] as num?)?.toDouble() ?? 1;
     speed = (j['speed'] as num?)?.toDouble() ?? 1;
+    volume = ((j['volume'] as num?)?.toDouble() ?? 100).clamp(5, 100).toDouble();
   }
 
-  void save() => App.store.writeLater('player-prefs', () => {'subtitle': subtitle, 'audio': audio, 'subScale': subScale, 'speed': speed});
+  void save() => App.store.writeLater('player-prefs', () => {'subtitle': subtitle, 'audio': audio, 'subScale': subScale, 'speed': speed, 'volume': volume});
 }
 
 /// Whether a track's name or language matches a remembered choice.

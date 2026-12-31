@@ -29,6 +29,24 @@ class PatchChange {
 /// pubspec.yaml has none.
 const patchNotes = [
   PatchNotes(
+    '1.3.2',
+    headline: 'A better player',
+    intro: 'The video player now does what you expect from the keyboard and the mouse.',
+    open: Destination.home,
+    changes: [
+      PatchChange(Icons.keyboard_rounded, 'Skip with the arrow keys',
+          'Left and right skip 10 seconds, or a minute with Shift. Up and down change the volume, Space plays and pauses, M mutes and F is full screen.'),
+      PatchChange(Icons.touch_app_rounded, 'Click the video to play or pause',
+          'Click anywhere on the picture. Double-click for full screen, and scroll to change the volume.'),
+      PatchChange(Icons.web_asset_rounded, 'Window buttons in the player',
+          'Minimize, maximize and close are at the top, and you can drag the window from there.'),
+      PatchChange(Icons.fullscreen_rounded, 'Full screen with everything in it',
+          'The title, episodes and options stay within reach in full screen, and Escape takes you out of it instead of closing the video.'),
+      PatchChange(Icons.skip_next_rounded, 'Smoother between episodes',
+          'There are previous and next buttons, your volume is remembered, and a video that can’t open or stops partway tells you so. An episode is no longer marked as watched by mistake.'),
+    ],
+  ),
+  PatchNotes(
     '1.3.1',
     headline: 'Subtitles, your way',
     intro: 'The subtitle buttons now work together with everything else on a source’s page.',
